@@ -37,6 +37,7 @@ Các kế hoạch chính — đọc trước khi `/execute` hoặc commit code m
 |---|---|---|---|
 | [PLAN_PAPER_EXPERIMENTS.md](PLAN_PAPER_EXPERIMENTS.md) | **Kế hoạch RQ1 toàn cục** — Phase A (real-bytecode fuzz), B (baselines), C (FPR), D (paper tables); 5-6 tuần | Phase A ✅, B 🔄, D1 🔄 đang chạy lab | Khi check tiến độ tổng / quyết định task tiếp theo |
 | [PLAN_REIMPL_BASELINES.md](PLAN_REIMPL_BASELINES.md) | **Kế hoạch re-implement 4 closed-source baselines** (XScope, SmartAxe, VulSEye, SmartShot); 12 tuần | 4/4 specs ✅, impl ⏳ | Khi xem timeline re-impl + critical path |
+| [PLAN_GEMINI_BACKEND_COMPARISON.md](PLAN_GEMINI_BACKEND_COMPARISON.md) | **Checklist so sánh backend gpt-oss vs Gemini 2.5 Pro (OpenRouter)** + nâng prompt cho kịch bản "hacker pro"; phase A pilot→B prompt→C full→D re-sweep, có decision gate + guardrail | Khi chạy so sánh LLM backend / nâng chất lượng kịch bản |
 
 ---
 

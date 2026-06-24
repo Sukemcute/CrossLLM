@@ -39,7 +39,7 @@ class LLMProvider:
 
     client: Any
     model: str
-    provider_name: str  # "nvidia" | "openai"
+    provider_name: str  # "nvidia" | "openai" | "gemini"
 
 
 def _is_placeholder(key: str | None) -> bool:
@@ -93,13 +93,44 @@ def get_llm_client(prefer: str = "auto") -> LLMProvider | None:
             )
         )
 
+    # OpenRouter (OpenAI-compatible aggregator). Used for the LLM-backend
+    # comparison — e.g. google/gemini-2.5-pro for high-quality attack scenarios.
+    # Same client interface, so no call-site change.
+    openrouter_key = os.getenv("OPENROUTER_API_KEY")
+    if not _is_placeholder(openrouter_key):
+        providers.append(
+            (
+                "openrouter",
+                OpenAI(
+                    api_key=openrouter_key,
+                    base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+                ),
+                os.getenv("OPENROUTER_MODEL", "google/gemini-2.5-pro"),
+            )
+        )
+
+    # Google Gemini via its native OpenAI-compatible endpoint (alternative to OpenRouter).
+    gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if not _is_placeholder(gemini_key):
+        providers.append(
+            (
+                "gemini",
+                OpenAI(
+                    api_key=gemini_key,
+                    base_url=os.getenv(
+                        "GEMINI_BASE_URL",
+                        "https://generativelanguage.googleapis.com/v1beta/openai/",
+                    ),
+                ),
+                os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            )
+        )
+
     if not providers:
         return None
 
-    if prefer == "nvidia":
-        providers.sort(key=lambda p: 0 if p[0] == "nvidia" else 1)
-    elif prefer == "openai":
-        providers.sort(key=lambda p: 0 if p[0] == "openai" else 1)
+    if prefer in ("nvidia", "openai", "gemini", "openrouter"):
+        providers.sort(key=lambda p: 0 if p[0] == prefer else 1)
     # "auto": keep NVIDIA-first order naturally (NVIDIA inserted first above).
 
     name, client, model = providers[0]
