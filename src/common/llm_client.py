@@ -42,6 +42,64 @@ class LLMProvider:
     provider_name: str  # "nvidia" | "openai" | "gemini"
 
 
+def extract_json(content: str):
+    """Parse a JSON object from an LLM response, robust to markdown fences and prose.
+
+    Some backends (e.g. Gemini via OpenRouter) ignore ``response_format=json_object``
+    and wrap the JSON in a ```json fence and/or a preamble like
+    "Here is the JSON requested:". This tries, in order:
+      1. direct ``json.loads``;
+      2. the content inside the first ```...``` fence;
+      3. the first balanced ``{...}`` object via bracket matching.
+    Returns the parsed object, or ``None`` if nothing parses.
+    """
+    import json
+    import re
+
+    if not content:
+        return None
+    s = content.strip()
+    try:
+        return json.loads(s)
+    except Exception:
+        pass
+    # fenced block ```json ... ``` (or plain ``` ... ```)
+    m = re.search(r"```(?:json)?\s*(.*?)```", s, re.DOTALL | re.IGNORECASE)
+    if m:
+        try:
+            return json.loads(m.group(1).strip())
+        except Exception:
+            pass
+    # first balanced {...} object
+    start = s.find("{")
+    if start != -1:
+        depth = 0
+        in_str = False
+        esc = False
+        for i in range(start, len(s)):
+            ch = s[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        try:
+                            return json.loads(s[start:i + 1])
+                        except Exception:
+                            break
+    return None
+
+
 def _is_placeholder(key: str | None) -> bool:
     """Return True if the key looks like a `.env.example` placeholder."""
     if not key:
@@ -163,7 +221,8 @@ def with_retry(max_retries: int = 3, base_delay: float = 2.0) -> Callable:
                         "APITimeoutError",
                         "APIError",
                         "InternalServerError",
-                    ):
+                    ) or "retryable" in str(e).lower():
+                        # last clause: empty-content glitch from reasoning models
                         delay = base_delay * (2**attempt)
                     else:
                         # Non-retryable (AuthenticationError, BadRequestError, ...)
@@ -231,17 +290,28 @@ def _chat_completion_json_uncached(
     kwargs: dict[str, Any] = {
         "model": provider.model,
         "temperature": temperature,
-        "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
     }
+    # JSON-mode is honored by NVIDIA/OpenAI but makes some reasoning models on
+    # OpenRouter (e.g. Gemini 2.5 Pro) return EMPTY content. For those, skip it
+    # and rely on extract_json() to recover JSON from the prose/markdown reply.
+    if provider.provider_name not in ("openrouter",):
+        kwargs["response_format"] = {"type": "json_object"}
     if max_tokens is not None:
         kwargs["max_tokens"] = max_tokens
 
     resp = provider.client.chat.completions.create(**kwargs)
     msg = resp.choices[0].message
-    # NVIDIA gpt-oss-120b emits reasoning_content; regular chat models use content.
-    content = getattr(msg, "content", None) or getattr(msg, "reasoning_content", None) or ""
+    # gpt-oss emits reasoning_content; OpenRouter reasoning models use `reasoning`.
+    content = (getattr(msg, "content", None)
+               or getattr(msg, "reasoning_content", None)
+               or getattr(msg, "reasoning", None)
+               or "")
+    if not content.strip():
+        # Empty body is a transient reasoning-model glitch — raise so @with_retry
+        # retries instead of silently falling back to the offline template.
+        raise RuntimeError("APIError: empty content from model (retryable)")
     return content
