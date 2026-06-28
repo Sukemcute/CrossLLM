@@ -1,0 +1,266 @@
+{
+  "bridge_name": "wormhole",
+  "version": "1.0",
+  "nodes": [
+    {
+      "node_id": "TokenBridge",
+      "node_type": "contract",
+      "chain": "destination",
+      "address": "self",
+      "functions": []
+    },
+    {
+      "node_id": "WormholeCore",
+      "node_type": "contract",
+      "chain": "destination",
+      "address": "core",
+      "functions": []
+    },
+    {
+      "node_id": "WrappedAsset",
+      "node_type": "contract",
+      "chain": "destination",
+      "address": "wrapped",
+      "functions": []
+    },
+    {
+      "node_id": "User",
+      "node_type": "actor",
+      "chain": "offchain",
+      "address": "t.recipient",
+      "functions": []
+    },
+    {
+      "node_id": "Admin",
+      "node_type": "actor",
+      "chain": "offchain",
+      "address": "msg.sender",
+      "functions": []
+    },
+    {
+      "node_id": "Guardian",
+      "node_type": "actor",
+      "chain": "offchain",
+      "address": "",
+      "functions": []
+    },
+    {
+      "node_id": "Minter",
+      "node_type": "actor",
+      "chain": "destination",
+      "address": "minter",
+      "functions": []
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "e1",
+      "src": "WrappedAsset",
+      "dst": "User",
+      "label": "mint",
+      "token": "wrapped",
+      "conditions": [
+        "require(valid, reason)",
+        "require(!completed[vm.hash], \"TokenBridge: replay\")",
+        "require(wrapped != address(0), \"TokenBridge: unregistered asset\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(valid, reason)"
+          }
+        },
+        {
+          "type": "hashlock",
+          "params": {
+            "expression": "require(!completed[vm.hash], \"TokenBridge: replay\")"
+          }
+        },
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(wrapped != address(0), \"TokenBridge: unregistered asset\")"
+          }
+        }
+      ],
+      "function_signature": "completeTransfer(bytes)"
+    },
+    {
+      "edge_id": "e2",
+      "src": "WrappedAsset",
+      "dst": "User",
+      "label": "mint",
+      "token": "self",
+      "conditions": [
+        "require(msg.sender == minter, \"WrappedAsset: not minter\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(msg.sender == minter, \"WrappedAsset: not minter\")"
+          }
+        }
+      ],
+      "function_signature": "mint(address,uint256)"
+    }
+  ],
+  "invariants": [
+    {
+      "invariant_id": "auth_mint_requires_valid_vaa",
+      "category": "authorization",
+      "description": "Minting of wrapped assets can only be triggered by a valid and verified VAA (Verifiable Action Approval) from the Wormhole Core contract, signed by a quorum of Guardians.",
+      "predicate": "completeTransfer(vm) => WormholeCore.verifySignatures(vm) == true",
+      "solidity_assertion": "require(WormholeCore.verifyVAA(vm_bytes), \"Invalid VAA signatures\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "auth_tokenbridge_is_minter",
+      "category": "authorization",
+      "description": "The TokenBridge contract must be the designated minter for the WrappedAsset contract to be able to mint new tokens.",
+      "predicate": "(e1.src == TokenBridge && e2.dst == User) => e2.msg.sender == TokenBridge.address",
+      "solidity_assertion": "require(msg.sender == minter, \"WrappedAsset: not minter\");",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_vaa_hash_consumed_once",
+      "category": "uniqueness",
+      "description": "A VAA, identified by its hash, can only be used to complete a transfer once, preventing replay attacks.",
+      "predicate": "∀ vm: count(tx where tx.calls(completeTransfer(vm))) <= 1",
+      "solidity_assertion": "require(!completed[vaa_hash], \"TokenBridge: transfer already completed\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_completed_map_set_after_transfer",
+      "category": "uniqueness",
+      "description": "After a successful transfer completion, the VAA hash must be marked as completed to prevent its reuse.",
+      "predicate": "POST(completeTransfer(vm)) => completed[hash(vm)] == true",
+      "solidity_assertion": "assert(completed[vaa_hash] == true);",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "asset_conservation_mint_amount_matches_vaa",
+      "category": "asset_conservation",
+      "description": "The amount of tokens minted on the destination chain must exactly match the amount specified in the verified VAA.",
+      "predicate": "let vm = completeTransfer.input in mint.amount == vm.payload.amount",
+      "solidity_assertion": "assert(mint_call_amount == vaa.payload.amount);",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "asset_conservation_total_supply_equals_total_locked",
+      "category": "asset_conservation",
+      "description": "The total supply of a wrapped asset on the destination chain must not exceed the total amount of the corresponding original asset locked on all source chains.",
+      "predicate": "∀ token: WrappedAsset(token).totalSupply() <= Σ(chain_i in source_chains, LockedValue(token, chain_i))",
+      "solidity_assertion": "assert(IWrappedAsset(token).totalSupply() <= totalLockedOnSourceChains[token]);",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "auth_only_registered_assets_can_be_transferred",
+      "category": "authorization",
+      "description": "The bridge must only process transfers for assets that have been explicitly registered or 'attested' on the destination chain.",
+      "predicate": "completeTransfer(vm) => isAssetRegistered(vm.payload.tokenAddress, vm.emitterChainId) == true",
+      "solidity_assertion": "require(wrappedAssetAddress != address(0), \"TokenBridge: unregistered asset\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "auth_recipient_matches_vaa",
+      "category": "authorization",
+      "description": "The recipient of the minted tokens on the destination chain must be the recipient specified in the VAA payload.",
+      "predicate": "let vm = completeTransfer.input in mint.recipient == vm.payload.recipient",
+      "solidity_assertion": "assert(mint_call_recipient == vaa.payload.recipient);",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_refund_after_timeout",
+      "category": "timeliness",
+      "description": "If a locked asset is not redeemed on the destination chain within a defined timeout period, the original depositor must be able to reclaim their locked assets on the source chain.",
+      "predicate": "(state[lock_id] == LOCKED && block.timestamp > lock.timestamp + TIMEOUT) => canExecute(refund(lock_id))",
+      "solidity_assertion": "require(block.timestamp > lock.creationTime + REFUND_PERIOD, \"Refund period not yet passed\");",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "timeliness_no_refund_if_completed",
+      "category": "timeliness",
+      "description": "A refund for a locked asset cannot be processed if the transfer has already been successfully completed on the destination chain.",
+      "predicate": "state[lock_id] == COMPLETED => cannotExecute(refund(lock_id))",
+      "solidity_assertion": "require(lock.status != Status.COMPLETED, \"Transfer already completed\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "asset_conservation_no_double_spend",
+      "category": "asset_conservation",
+      "description": "An asset cannot be both refunded on the source chain and minted on the destination chain. The state for a given transfer must be mutually exclusive.",
+      "predicate": "¬(state[lock_id] == REFUNDED ∧ state[lock_id] == COMPLETED)",
+      "solidity_assertion": "require(!completed[vaa_hash] && lock.status != Status.REFUNDED, \"Double spend attempt\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "auth_guardian_set_cannot_be_empty",
+      "category": "authorization",
+      "description": "The set of Guardians responsible for signing VAAs cannot be empty. There must be at least one Guardian to maintain protocol liveness and security.",
+      "predicate": "WormholeCore.guardianSet.length > 0",
+      "solidity_assertion": "require(newGuardianSet.length > 0, \"Guardian set cannot be empty\");",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "auth_quorum_must_be_reachable",
+      "category": "authorization",
+      "description": "The required signature quorum must be less than or equal to the total number of active Guardians to ensure that consensus is possible.",
+      "predicate": "WormholeCore.quorum <= WormholeCore.guardianSet.length",
+      "solidity_assertion": "require(newQuorum <= newGuardianSet.length, \"Quorum cannot exceed guardian count\");",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "asset_conservation_zero_amount_transfer_invalid",
+      "category": "asset_conservation",
+      "description": "A transfer with a zero amount should not be processed, as it serves no purpose and can waste gas or enable griefing attacks.",
+      "predicate": "completeTransfer(vm) => vm.payload.amount > 0",
+      "solidity_assertion": "require(vaa.payload.amount > 0, \"Transfer amount must be greater than zero\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_vaa_nonce_is_unique",
+      "category": "uniqueness",
+      "description": "The combination of emitter chain and nonce must be unique for each VAA to guarantee the uniqueness of the VAA hash.",
+      "predicate": "(vm1.emitterChainId == vm2.emitterChainId && vm1.nonce == vm2.nonce) => vm1 == vm2",
+      "solidity_assertion": "// This is a property of the source chain contract that emits messages.\nassert(state.nonce == previous_state.nonce + 1);",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "auth_target_chain_must_match",
+      "category": "authorization",
+      "description": "The TokenBridge should only process VAAs that are explicitly targeted to its own chain ID.",
+      "predicate": "completeTransfer(vm) => vm.payload.targetChain == self.chainId",
+      "solidity_assertion": "require(vaa.payload.targetChain == currentChainId(), \"VAA not targeted to this chain\");",
+      "related_edges": [
+        "e1"
+      ]
+    }
+  ]
+}

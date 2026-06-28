@@ -6,35 +6,70 @@
       "node_id": "MockToken",
       "node_type": "contract",
       "chain": "destination",
-      "address": "",
+      "address": "self",
+      "functions": []
+    },
+    {
+      "node_id": "Minter",
+      "node_type": "actor",
+      "chain": "destination",
+      "address": "minter",
+      "functions": []
+    },
+    {
+      "node_id": "BridgeRouter",
+      "node_type": "actor",
+      "chain": "destination",
+      "address": "msg.sender",
       "functions": []
     },
     {
       "node_id": "User",
       "node_type": "actor",
-      "chain": "offchain",
-      "address": "",
+      "chain": "destination",
+      "address": "to",
       "functions": []
     },
     {
       "node_id": "QBridgeBSC",
-      "node_type": "router",
+      "node_type": "contract",
       "chain": "destination",
-      "address": "",
+      "address": "self",
       "functions": []
     },
     {
-      "node_id": "OffchainRelay",
-      "node_type": "relay",
+      "node_id": "xQubit",
+      "node_type": "token",
+      "chain": "destination",
+      "address": "xQubitAddr",
+      "functions": []
+    },
+    {
+      "node_id": "Relayer",
+      "node_type": "actor",
       "chain": "offchain",
-      "address": "",
+      "address": "unknown",
       "functions": []
     },
     {
       "node_id": "QBridgeETH",
-      "node_type": "router",
+      "node_type": "contract",
       "chain": "source",
-      "address": "",
+      "address": "self",
+      "functions": []
+    },
+    {
+      "node_id": "Recipient",
+      "node_type": "actor",
+      "chain": "destination",
+      "address": "recipient",
+      "functions": []
+    },
+    {
+      "node_id": "TokenContract",
+      "node_type": "contract",
+      "chain": "source",
+      "address": "token",
       "functions": []
     }
   ],
@@ -51,18 +86,18 @@
     },
     {
       "edge_id": "e2",
-      "src": "MockToken",
+      "src": "xQubit",
       "dst": "User",
       "label": "mint",
       "token": "xQubit",
       "conditions": [
-        "require(!processed[nonce_])"
+        "require(!processed[nonce_], \"QBridgeBSC: replay\")"
       ],
       "condition_objects": [
         {
           "type": "nonce",
           "params": {
-            "expression": "require(!processed[nonce_])"
+            "expression": "require(!processed[nonce_], \"QBridgeBSC: replay\")"
           }
         }
       ],
@@ -73,197 +108,264 @@
       "src": "User",
       "dst": "QBridgeETH",
       "label": "lock",
-      "token": "0x0000000000000000000000000000000000000000",
-      "conditions": [],
-      "condition_objects": [],
+      "token": "ETH",
+      "conditions": [
+        "token == NATIVE"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "token == NATIVE"
+          }
+        }
+      ],
+      "function_signature": "deposit(address,uint256,address)"
+    },
+    {
+      "edge_id": "e4",
+      "src": "User",
+      "dst": "QBridgeETH",
+      "label": "lock",
+      "token": "TokenContract",
+      "conditions": [
+        "token != NATIVE"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "token != NATIVE"
+          }
+        }
+      ],
+      "function_signature": "deposit(address,uint256,address)"
+    },
+    {
+      "edge_id": "e5",
+      "src": "QBridgeETH",
+      "dst": "Recipient",
+      "label": "message",
+      "token": "ETH",
+      "conditions": [
+        "token == NATIVE"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "token == NATIVE"
+          }
+        }
+      ],
+      "function_signature": "deposit(address,uint256,address)"
+    },
+    {
+      "edge_id": "e6",
+      "src": "QBridgeETH",
+      "dst": "Recipient",
+      "label": "message",
+      "token": "TokenContract",
+      "conditions": [
+        "token != NATIVE"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "token != NATIVE"
+          }
+        }
+      ],
       "function_signature": "deposit(address,uint256,address)"
     }
   ],
   "invariants": [
     {
-      "invariant_id": "asset_conservation_total_mint_equals_locked",
+      "invariant_id": "asset_conservation_total_supply",
       "category": "asset_conservation",
-      "description": "The total amount of xQubit minted via edge e2 must equal the total amount locked via edge e3 minus accumulated fees.",
-      "predicate": "totalMinted == totalLocked - (totalLocked * feeRate / 10000)",
-      "solidity_assertion": "assert(totalMinted == totalLocked - (totalLocked * feeRate / 10000));",
+      "description": "The total supply of a wrapped token on the destination chain must not exceed the total amount of the corresponding original token locked in the source bridge contract.",
+      "predicate": "totalSupply(xQubit) <= totalLocked(QBridgeETH, originalToken)",
+      "solidity_assertion": "assert(xQubit.totalSupply() <= QBridgeETH.totalLocked(originalTokenAddress));",
       "related_edges": [
         "e2",
-        "e3"
+        "e3",
+        "e4"
       ]
     },
     {
-      "invariant_id": "asset_conservation_user_balance_monotonic",
+      "invariant_id": "asset_conservation_mint_matches_lock",
       "category": "asset_conservation",
-      "description": "A user's MockToken balance after a mint (edge e1 or e2) cannot be less than before the mint.",
-      "predicate": "balanceAfter[user] >= balanceBefore[user]",
-      "solidity_assertion": "assert(balanceAfter[user] >= balanceBefore[user]);",
-      "related_edges": [
-        "e1",
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "asset_conservation_no_overmint",
-      "category": "asset_conservation",
-      "description": "The sum of all minted MockToken amounts must never exceed the sum of locked native tokens across all deposits.",
-      "predicate": "totalMinted <= totalLocked",
-      "solidity_assertion": "assert(totalMinted <= totalLocked);",
-      "related_edges": [
-        "e1",
-        "e2",
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "authorization_mint_only_by_router",
-      "category": "authorization",
-      "description": "Mint functions on MockToken (edge e1) can only be called by the destination router QBridgeBSC.",
-      "predicate": "msg.sender == routerBSC",
-      "solidity_assertion": "require(msg.sender == routerBSC, \"Only router can mint\");",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "authorization_lock_only_by_user",
-      "category": "authorization",
-      "description": "Lock (deposit) function (edge e3) can only be invoked by an externally owned account representing a user.",
-      "predicate": "msg.sender == tx.origin && isUser[msg.sender]",
-      "solidity_assertion": "require(msg.sender == tx.origin && isUser[msg.sender], \"Only user can lock\");",
-      "related_edges": [
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "authorization_process_requires_unprocessed_nonce",
-      "category": "authorization",
-      "description": "The process function (edge e2) must reject a nonce that has already been marked processed.",
-      "predicate": "!processed[nonce]",
-      "solidity_assertion": "require(!processed[nonce], \"Nonce already processed\");",
-      "related_edges": [
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "authorization_process_requires_valid_signature",
-      "category": "authorization",
-      "description": "The process call must verify the off‑chain relay signature over (user, amount, nonce).",
-      "predicate": "verifySignature(sig, keccak256(abi.encodePacked(user, amount, nonce))) == true",
-      "solidity_assertion": "require(verifySignature(sig, keccak256(abi.encodePacked(user, amount, nonce))), \"Invalid relay signature\");",
-      "related_edges": [
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_nonce_processed_once",
-      "category": "uniqueness",
-      "description": "A nonce can be processed only once; after processing it is marked and cannot be processed again.",
-      "predicate": "processedCount[nonce] == 0",
-      "solidity_assertion": "require(processedCount[nonce] == 0, \"Nonce already used\"); processedCount[nonce] = 1;",
-      "related_edges": [
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_deposit_id_unique",
-      "category": "uniqueness",
-      "description": "Each deposit creates a unique depositId derived from (user, amount, nonce) that must not have been seen before.",
-      "predicate": "!depositSeen[depositId]",
-      "solidity_assertion": "require(!depositSeen[depositId], \"Deposit already recorded\"); depositSeen[depositId] = true;",
-      "related_edges": [
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_no_replay_of_processed_nonce",
-      "category": "uniqueness",
-      "description": "A processed nonce cannot be used to trigger a refund after it has been minted.",
-      "predicate": "processed[nonce] => !refundRequested[nonce]",
-      "solidity_assertion": "if (processed[nonce]) { assert(!refundRequested[nonce]); }",
+      "description": "The amount of tokens minted in a single cross-chain transfer must exactly match the amount of tokens locked in the corresponding deposit transaction, minus fees.",
+      "predicate": "mint_amount == deposit_amount - fee",
+      "solidity_assertion": "require(amountToMint == depositData.amount, \"Mint amount must match deposit amount\");",
       "related_edges": [
         "e2",
-        "e3"
+        "e5",
+        "e6"
       ]
     },
     {
-      "invariant_id": "timeliness_refund_allowed_after_timeout",
-      "category": "timeliness",
-      "description": "A user may call refund for a deposit only after the lock timestamp plus the configured timeout has elapsed.",
-      "predicate": "block.timestamp >= lockTimestamp[depositId] + timeout",
-      "solidity_assertion": "require(block.timestamp >= lockTimestamp[depositId] + timeout, \"Timeout not reached\");",
-      "related_edges": [
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "timeliness_process_before_timeout",
-      "category": "timeliness",
-      "description": "The process (mint) must occur before the corresponding lock timeout expires.",
-      "predicate": "block.timestamp < lockTimestamp[depositId] + timeout",
-      "solidity_assertion": "require(block.timestamp < lockTimestamp[depositId] + timeout, \"Processing after timeout\");",
-      "related_edges": [
-        "e2",
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "timeliness_refund_clears_processed",
-      "category": "timeliness",
-      "description": "After a successful refund, the processed flag for the nonce must be cleared to prevent later minting.",
-      "predicate": "refundExecuted[nonce] => processed[nonce] == false",
-      "solidity_assertion": "if (refundExecuted[nonce]) { assert(!processed[nonce]); }",
-      "related_edges": [
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "timeliness_timeout_positive",
-      "category": "timeliness",
-      "description": "The timeout value configured in the bridge must be a positive non‑zero number.",
-      "predicate": "timeout > 0",
-      "solidity_assertion": "require(timeout > 0, \"Timeout must be >0\");",
-      "related_edges": []
-    },
-    {
-      "invariant_id": "timeliness_global_pause_prevents_lock",
-      "category": "timeliness",
-      "description": "When the bridge is globally paused, new lock operations (edge e3) are rejected.",
-      "predicate": "!paused",
-      "solidity_assertion": "require(!paused, \"Bridge is paused\");",
-      "related_edges": [
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "asset_conservation_fee_deduction",
+      "invariant_id": "asset_conservation_bridge_balance",
       "category": "asset_conservation",
-      "description": "The fee taken from each locked amount is correctly accounted in the totalFees variable.",
-      "predicate": "totalFees == accumulatedFees",
-      "solidity_assertion": "assert(totalFees == accumulatedFees);",
+      "description": "The token balance of the source bridge contract must always equal the sum of all non-refunded, non-completed locked deposits for that token.",
+      "predicate": "balanceOf(QBridgeETH, token) == sum(deposits[token].amount)",
+      "solidity_assertion": "assert(token.balanceOf(address(this)) == totalLocked[address(token)]);",
       "related_edges": [
         "e3",
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "authorization_minter_role",
+      "category": "authorization",
+      "description": "Only the destination bridge contract (QBridgeBSC) can have the authority to mint new wrapped tokens (xQubit).",
+      "predicate": "caller(xQubit.mint) == QBridgeBSC",
+      "solidity_assertion": "require(msg.sender == QBRIDGE_BSC_ADDRESS, \"Only the bridge contract can mint tokens\");",
+      "related_edges": [
         "e2"
       ]
     },
     {
-      "invariant_id": "authorization_mint_amount_matches_locked",
+      "invariant_id": "authorization_relayer_permission",
       "category": "authorization",
-      "description": "The amount minted in edge e2 must equal the locked amount for the same nonce minus the fee.",
-      "predicate": "mintedAmount == lockedAmount[nonce] - (lockedAmount[nonce] * feeRate / 10000)",
-      "solidity_assertion": "require(mintedAmount == lockedAmount[nonce] - (lockedAmount[nonce] * feeRate / 10000), \"Mint amount mismatch\");",
+      "description": "The function that processes deposit messages and triggers minting on the destination chain must only be callable by authorized relayers.",
+      "predicate": "caller(QBridgeBSC.process) ∈ AuthorizedRelayers",
+      "solidity_assertion": "require(isRelayer[msg.sender], \"Caller is not an authorized relayer\");",
       "related_edges": [
-        "e2",
-        "e3"
+        "e2"
       ]
     },
     {
-      "invariant_id": "timeliness_lock_timestamp_recorded",
-      "category": "timeliness",
-      "description": "When a lock (edge e3) is executed, the current block timestamp is stored in lockTimestamp for that depositId.",
-      "predicate": "lockTimestamp[depositId] == block.timestamp at execution",
-      "solidity_assertion": "require(lockTimestamp[depositId] == block.timestamp, \"Timestamp not recorded\");",
+      "invariant_id": "authorization_message_authentication",
+      "category": "authorization",
+      "description": "The data payload for a cross-chain transfer must be authenticated on the destination chain, for instance, via a valid signature from a trusted oracle or validator set.",
+      "predicate": "isValidSignature(message_hash, signature, validator_set)",
+      "solidity_assertion": "require(verifySignature(keccak256(abi.encodePacked(recipient, amount, nonce)), signature), \"Invalid signature\");",
       "related_edges": [
-        "e3"
+        "e2",
+        "e5",
+        "e6"
+      ]
+    },
+    {
+      "invariant_id": "authorization_recipient_consistency",
+      "category": "authorization",
+      "description": "Tokens minted on the destination chain must be sent to the recipient address specified in the original deposit transaction on the source chain.",
+      "predicate": "mint_recipient == deposit_recipient",
+      "solidity_assertion": "require(to == depositData.recipient, \"Minting to incorrect recipient address\");",
+      "related_edges": [
+        "e2",
+        "e5",
+        "e6"
+      ]
+    },
+    {
+      "invariant_id": "authorization_event_emission",
+      "category": "authorization",
+      "description": "The deposit function on the source bridge must emit an event containing all necessary data (recipient, amount, nonce, destination chain) for the transfer to be processed.",
+      "predicate": "emits DepositEvent(recipient, amount, nonce, destChainId)",
+      "solidity_assertion": "assert(lastEmittedEvent.recipient == recipient && lastEmittedEvent.amount == amount);",
+      "related_edges": [
+        "e5",
+        "e6"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_nonce_consumption",
+      "category": "uniqueness",
+      "description": "A deposit, identified by its unique nonce, must not be processed more than once on the destination chain to prevent double-spending.",
+      "predicate": "!processedNonces[nonce]",
+      "solidity_assertion": "require(!processed[nonce_], \"QBridgeBSC: replay\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_nonce_marking",
+      "category": "uniqueness",
+      "description": "After a deposit message is successfully processed, its nonce must be permanently marked as used to prevent future replays.",
+      "predicate": "processedNonces'[nonce] == true",
+      "solidity_assertion": "processed[nonce_] = true; assert(processed[nonce_]);",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_nonce_generation",
+      "category": "uniqueness",
+      "description": "Each deposit on the source bridge must generate a nonce that is unique for that source chain, ensuring no two valid deposits can have the same identifier.",
+      "predicate": "∀ d1, d2 ∈ Deposits: d1 ≠ d2 ⇒ nonce(d1) ≠ nonce(d2)",
+      "solidity_assertion": "require(deposits[newNonce] == address(0), \"Nonce already in use\");",
+      "related_edges": [
+        "e5",
+        "e6"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_refund_prevents_mint",
+      "category": "uniqueness",
+      "description": "If a deposit has been refunded on the source chain, it must be impossible to process the corresponding mint on the destination chain.",
+      "predicate": "isRefunded(nonce) ⇒ !canProcess(nonce)",
+      "solidity_assertion": "require(!isRefundedOnSource(nonce), \"Cannot process a refunded transfer\");",
+      "related_edges": [
+        "e2",
+        "e3",
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_refund_after_timeout",
+      "category": "timeliness",
+      "description": "A user must be able to claim a refund for their locked assets if the cross-chain transfer is not completed within a predefined timeout period.",
+      "predicate": "(block.timestamp > deposit.timestamp + TIMEOUT) ∧ !isCompleted(nonce) ⇒ canRefund(nonce)",
+      "solidity_assertion": "require(block.timestamp > deposits[nonce].timestamp + TIMEOUT, \"Timeout period has not passed\");",
+      "related_edges": [
+        "e3",
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_no_refund_if_completed",
+      "category": "timeliness",
+      "description": "A user cannot claim a refund for a deposit if the transfer has already been successfully completed on the destination chain.",
+      "predicate": "isCompleted(nonce) ⇒ !canRefund(nonce)",
+      "solidity_assertion": "require(!isCompletedOnDest(nonce), \"Transfer has already been completed\");",
+      "related_edges": [
+        "e2",
+        "e3",
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_refund_authorization",
+      "category": "timeliness",
+      "description": "Only the original depositor is authorized to claim a refund for their specific deposit.",
+      "predicate": "caller(refund) == depositor(nonce)",
+      "solidity_assertion": "require(msg.sender == deposits[nonce].depositor, \"Only the original depositor can refund\");",
+      "related_edges": [
+        "e3",
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "asset_conservation_no_excess_lock",
+      "category": "asset_conservation",
+      "description": "The bridge cannot lock more of an ERC20 token than the user has approved and possesses.",
+      "predicate": "lock_amount <= allowance(user, QBridgeETH) ∧ lock_amount <= balanceOf(user, token)",
+      "solidity_assertion": "require(token.transferFrom(msg.sender, address(this), amount), \"ERC20 transferFrom failed\");",
+      "related_edges": [
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "authorization_mocktoken_minter",
+      "category": "authorization",
+      "description": "Minting of MockToken is restricted to an authorized minter, likely a contract owner or a designated test account.",
+      "predicate": "caller(MockToken.mint) ∈ AuthorizedMinters",
+      "solidity_assertion": "require(msg.sender == owner(), \"Caller is not the owner\");",
+      "related_edges": [
+        "e1"
       ]
     }
   ]

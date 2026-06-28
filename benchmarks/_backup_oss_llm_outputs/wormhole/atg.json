@@ -1,0 +1,298 @@
+{
+  "bridge_name": "wormhole",
+  "version": "1.0",
+  "nodes": [
+    {
+      "node_id": "TokenBridge",
+      "node_type": "contract",
+      "chain": "destination",
+      "address": "",
+      "functions": []
+    },
+    {
+      "node_id": "WormholeCore",
+      "node_type": "contract",
+      "chain": "destination",
+      "address": "",
+      "functions": []
+    },
+    {
+      "node_id": "WrappedAsset",
+      "node_type": "token",
+      "chain": "destination",
+      "address": "WrappedAsset",
+      "functions": []
+    },
+    {
+      "node_id": "User",
+      "node_type": "actor",
+      "chain": "destination",
+      "address": "external",
+      "functions": []
+    },
+    {
+      "node_id": "Minter",
+      "node_type": "contract",
+      "chain": "destination",
+      "address": "minter",
+      "functions": []
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "e1",
+      "src": "TokenBridge",
+      "dst": "User",
+      "label": "mint",
+      "token": "WrappedAsset",
+      "conditions": [
+        "require(valid, reason)",
+        "require(!completed[vm.hash], \"TokenBridge: replay\")",
+        "require(wrapped != address(0), \"TokenBridge: unregistered asset\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(valid, reason)"
+          }
+        },
+        {
+          "type": "hashlock",
+          "params": {
+            "expression": "require(!completed[vm.hash], \"TokenBridge: replay\")"
+          }
+        },
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(wrapped != address(0), \"TokenBridge: unregistered asset\")"
+          }
+        }
+      ],
+      "function_signature": "completeTransfer(bytes)"
+    },
+    {
+      "edge_id": "e2",
+      "src": "Minter",
+      "dst": "User",
+      "label": "mint",
+      "token": "WrappedAsset",
+      "conditions": [
+        "require(msg.sender == minter)"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(msg.sender == minter)"
+          }
+        }
+      ],
+      "function_signature": "mint(address,uint256)"
+    }
+  ],
+  "invariants": [
+    {
+      "invariant_id": "asset_conservation_total",
+      "category": "asset_conservation",
+      "description": "The total amount of the original asset locked on the source chain must equal the total amount of wrapped tokens minted on the destination chain plus accumulated fees.",
+      "predicate": "totalLocked[sourceChain][token] == totalMinted[destinationChain][token] + totalFees[destinationChain][token]",
+      "solidity_assertion": "require(totalLocked[sourceChain][token] == totalMinted[destinationChain][token] + totalFees[destinationChain][token], \"Invariant violation: locked != minted + fees\");",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "asset_conservation_fee_nonnegative",
+      "category": "asset_conservation",
+      "description": "Fees collected for a given token on the destination chain must never be negative.",
+      "predicate": "totalFees[destinationChain][token] >= 0",
+      "solidity_assertion": "require(totalFees[destinationChain][token] >= 0, \"Invariant violation: negative fees\");",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "asset_conservation_no_overmint",
+      "category": "asset_conservation",
+      "description": "The amount of wrapped tokens minted for a specific transfer cannot exceed the amount that was locked on the source chain for that transfer.",
+      "predicate": "mintedAmount[transferId] <= lockedAmount[transferId]",
+      "solidity_assertion": "require(mintedAmount[transferId] <= lockedAmount[transferId], \"Invariant violation: over‑mint\");",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "asset_conservation_balance_consistency",
+      "category": "asset_conservation",
+      "description": "After any successful mint, the sum of user balances plus the bridge's internal balance must equal the total minted amount.",
+      "predicate": "sumBalances[user][token] + bridgeBalance[token] == totalMinted[destinationChain][token]",
+      "solidity_assertion": "require(sumBalances[user][token] + bridgeBalance[token] == totalMinted[destinationChain][token], \"Invariant violation: balance inconsistency\");",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "auth_mint_requires_valid_relay",
+      "category": "authorization",
+      "description": "TokenBridge may mint only when the relay proof is marked as valid.",
+      "predicate": "valid == true",
+      "solidity_assertion": "require(valid, \"Invariant violation: relay not valid\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "auth_mint_requires_registered_asset",
+      "category": "authorization",
+      "description": "TokenBridge must reject minting of an unregistered asset.",
+      "predicate": "wrapped != address(0)",
+      "solidity_assertion": "require(wrapped != address(0), \"Invariant violation: unregistered asset\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "auth_mint_by_minter_only",
+      "category": "authorization",
+      "description": "The Minter contract can call its internal mint function only if the caller is the authorized minter address.",
+      "predicate": "msg.sender == minter",
+      "solidity_assertion": "require(msg.sender == minter, \"Invariant violation: unauthorized minter\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "auth_unlock_requires_proof",
+      "category": "authorization",
+      "description": "Any unlock (or burn) on the source chain must be accompanied by a verified VAA (Verified Action Approval) whose hash matches a stored completed entry.",
+      "predicate": "completed[vaaHash] == true",
+      "solidity_assertion": "require(completed[vaaHash], \"Invariant violation: missing unlock proof\");",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "uniqueness_replay_protection_e1",
+      "category": "uniqueness",
+      "description": "Each VAA hash processed by TokenBridge (edge e1) can be used at most once.",
+      "predicate": "!completed[vm.hash]",
+      "solidity_assertion": "require(!completed[vm.hash], \"Invariant violation: replay detected on e1\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_replay_protection_e2",
+      "category": "uniqueness",
+      "description": "Each nonce used in the Minter's mint function (edge e2) must be unique and not previously processed.",
+      "predicate": "!nonceProcessed[nonce]",
+      "solidity_assertion": "require(!nonceProcessed[nonce], \"Invariant violation: replay detected on e2\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_nonce_monotonic",
+      "category": "uniqueness",
+      "description": "Nonces for a given source chain must increase monotonically, preventing out‑of‑order processing.",
+      "predicate": "nonce > lastProcessedNonce[srcChain]",
+      "solidity_assertion": "require(nonce > lastProcessedNonce[srcChain], \"Invariant violation: nonce not monotonic\");",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_one_message_per_transfer",
+      "category": "uniqueness",
+      "description": "A single transfer identifier may correspond to at most one successful mint operation.",
+      "predicate": "mintedTransfer[transferId] == false",
+      "solidity_assertion": "require(!mintedTransfer[transferId], \"Invariant violation: multiple mints for same transfer\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_refund_after_timeout",
+      "category": "timeliness",
+      "description": "If the timeout for a locked transfer expires, the original asset must be refundable to the sender.",
+      "predicate": "block.timestamp > transferTimeout[transferId] ? refundable[transferId] == true : true",
+      "solidity_assertion": "if (block.timestamp > transferTimeout[transferId]) { require(refundable[transferId], \"Invariant violation: expired transfer not refundable\"); }",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "timeliness_no_mint_before_timeout",
+      "category": "timeliness",
+      "description": "A mint on the destination chain must not occur before the source chain has emitted a lock event (i.e., before the timeout is set).",
+      "predicate": "transferTimeout[transferId] != 0",
+      "solidity_assertion": "require(transferTimeout[transferId] != 0, \"Invariant violation: mint before lock\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_timeout_update_once",
+      "category": "timeliness",
+      "description": "The timeout value for a given transfer can be set only once and never overwritten.",
+      "predicate": "transferTimeoutSet[transferId] == false",
+      "solidity_assertion": "require(!transferTimeoutSet[transferId], \"Invariant violation: timeout overwritten\");",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "timeliness_expired_state_cleared",
+      "category": "timeliness",
+      "description": "After a transfer is refunded due to timeout, its completed flag must be cleared to allow future reuse of the same VAA hash.",
+      "predicate": "block.timestamp > transferTimeout[transferId] ? completed[vm.hash] == false : true",
+      "solidity_assertion": "if (block.timestamp > transferTimeout[transferId]) { require(!completed[vm.hash], \"Invariant violation: completed flag not cleared after refund\"); }",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_fee_withdrawal_window",
+      "category": "timeliness",
+      "description": "Fees accrued from a transfer can be withdrawn only after the transfer is either completed or refunded.",
+      "predicate": "(completed[vm.hash] || refundable[transferId]) ? feeWithdrawn[transferId] == false : true",
+      "solidity_assertion": "if (completed[vm.hash] || refundable[transferId]) { require(!feeWithdrawn[transferId], \"Invariant violation: fee withdrawn prematurely\"); }",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "timeliness_locked_state_consistency",
+      "category": "timeliness",
+      "description": "While a transfer is pending (not completed and not refunded), the locked amount must remain reserved and not be double‑spent.",
+      "predicate": "(!completed[vm.hash] && !refundable[transferId]) ? reserved[transferId] == lockedAmount[transferId] : true",
+      "solidity_assertion": "if (!completed[vm.hash] && !refundable[transferId]) { require(reserved[transferId] == lockedAmount[transferId], \"Invariant violation: locked amount mismatch while pending\"); }",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "auth_mint_requires_correct_destination",
+      "category": "authorization",
+      "description": "TokenBridge must mint wrapped tokens only to the address specified in the VAA payload.",
+      "predicate": "msg.sender == payload.recipient",
+      "solidity_assertion": "require(msg.sender == payload.recipient, \"Invariant violation: mint to wrong recipient\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "asset_conservation_fee_deduction",
+      "category": "asset_conservation",
+      "description": "When minting, the bridge must deduct the configured fee from the amount minted to the user.",
+      "predicate": "mintedToUser == amountLocked - feeAmount",
+      "solidity_assertion": "require(mintedToUser == amountLocked - feeAmount, \"Invariant violation: fee not deducted correctly\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_completed_flag_set_once",
+      "category": "uniqueness",
+      "description": "The completed flag for a VAA hash must transition from false to true exactly once.",
+      "predicate": "completed[vm.hash] == false ? completed[vm.hash] = true : completed[vm.hash] == true",
+      "solidity_assertion": "if (!completed[vm.hash]) { completed[vm.hash] = true; } else { require(completed[vm.hash], \"Invariant violation: completed flag altered after set\"); }",
+      "related_edges": [
+        "e1"
+      ]
+    }
+  ]
+}

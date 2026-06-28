@@ -4,30 +4,37 @@
   "nodes": [
     {
       "node_id": "MultichainAnyCallV6",
-      "node_type": "router",
+      "node_type": "contract",
       "chain": "source",
-      "address": "0x0",
+      "address": "this",
       "functions": []
     },
     {
       "node_id": "WrappedToken",
-      "node_type": "token",
+      "node_type": "token_contract",
       "chain": "source",
-      "address": "0x0",
+      "address": "token",
       "functions": []
     },
     {
       "node_id": "User",
-      "node_type": "actor",
+      "node_type": "named_actor",
       "chain": "source",
-      "address": "external",
+      "address": "msg.sender",
       "functions": []
     },
     {
-      "node_id": "Multisig",
-      "node_type": "relay",
+      "node_id": "Recipient",
+      "node_type": "named_actor",
       "chain": "source",
-      "address": "0x0",
+      "address": "recipient",
+      "functions": []
+    },
+    {
+      "node_id": "MPC_Signer",
+      "node_type": "named_actor",
+      "chain": "offchain",
+      "address": "signers_[0]",
       "functions": []
     }
   ],
@@ -37,7 +44,7 @@
       "src": "User",
       "dst": "MultichainAnyCallV6",
       "label": "lock",
-      "token": "token",
+      "token": "WrappedToken",
       "conditions": [],
       "condition_objects": [],
       "function_signature": "lock(address,uint256,uint16)"
@@ -45,24 +52,24 @@
     {
       "edge_id": "e2",
       "src": "MultichainAnyCallV6",
-      "dst": "User",
+      "dst": "Recipient",
       "label": "unlock",
-      "token": "token",
+      "token": "WrappedToken",
       "conditions": [
-        "msg.sender == address(this)",
-        "totalLocked[token] >= amount"
+        "require(msg.sender == address(this), \"Multichain: only via multisig\")",
+        "require(totalLocked[token] >= amount, \"Multichain: overdraw\")"
       ],
       "condition_objects": [
         {
           "type": "generic",
           "params": {
-            "expression": "msg.sender == address(this)"
+            "expression": "require(msg.sender == address(this), \"Multichain: only via multisig\")"
           }
         },
         {
           "type": "balance",
           "params": {
-            "expression": "totalLocked[token] >= amount"
+            "expression": "require(totalLocked[token] >= amount, \"Multichain: overdraw\")"
           }
         }
       ],
@@ -85,13 +92,13 @@
       "label": "transfer",
       "token": "WrappedToken",
       "conditions": [
-        "require(balanceOf[msg.sender] >= amount)"
+        "require(balanceOf[msg.sender] >= amount, \"WrappedToken: balance\")"
       ],
       "condition_objects": [
         {
           "type": "balance",
           "params": {
-            "expression": "require(balanceOf[msg.sender] >= amount)"
+            "expression": "require(balanceOf[msg.sender] >= amount, \"WrappedToken: balance\")"
           }
         }
       ],
@@ -101,23 +108,23 @@
       "edge_id": "e5",
       "src": "User",
       "dst": "User",
-      "label": "transfer",
+      "label": "transfer_from",
       "token": "WrappedToken",
       "conditions": [
-        "require(allowance[from][msg.sender] >= amount)",
-        "require(balanceOf[from] >= amount)"
+        "require(a >= amount, \"WrappedToken: allowance\")",
+        "require(balanceOf[from] >= amount, \"WrappedToken: balance\")"
       ],
       "condition_objects": [
         {
           "type": "balance",
           "params": {
-            "expression": "require(allowance[from][msg.sender] >= amount)"
+            "expression": "require(a >= amount, \"WrappedToken: allowance\")"
           }
         },
         {
           "type": "balance",
           "params": {
-            "expression": "require(balanceOf[from] >= amount)"
+            "expression": "require(balanceOf[from] >= amount, \"WrappedToken: balance\")"
           }
         }
       ],
@@ -126,253 +133,162 @@
   ],
   "invariants": [
     {
-      "invariant_id": "asset_conservation_locked_equals_minted",
+      "invariant_id": "ac_total_locked_ge_total_unlocked",
       "category": "asset_conservation",
-      "description": "The total amount of source tokens locked must always equal the total amount of wrapped tokens minted on the destination chain (ignoring fees).",
-      "predicate": "totalLocked[token] == totalMinted[token]",
-      "solidity_assertion": "assert(totalLocked[token] == totalMinted[token]);",
+      "description": "The total amount of any token locked in the bridge must always be greater than or equal to the total amount of that same token that has been unlocked. This ensures the bridge does not release more assets than it holds.",
+      "predicate": "forall(token): Bridge.totalLocked[token] >= Bridge.totalUnlocked[token]",
+      "solidity_assertion": "assert(totalLocked[token] >= totalUnlocked[token]);",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "ac_contract_balance_matches_locked_total",
+      "category": "asset_conservation",
+      "description": "The bridge contract's actual token balance must exactly match its internal accounting of locked tokens. This prevents discrepancies between internal state and real funds.",
+      "predicate": "forall(token): token.balanceOf(address(this)) == totalLocked[token]",
+      "solidity_assertion": "assert(token.balanceOf(address(this)) == totalLocked[token]);",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "ac_no_unlock_overdraw",
+      "category": "asset_conservation",
+      "description": "An individual unlock transaction cannot withdraw more funds than are currently locked for that token. This is a per-transaction enforcement of the global asset conservation rule.",
+      "predicate": "forall(unlock_tx): totalLocked[unlock_tx.token] >= unlock_tx.amount",
+      "solidity_assertion": "require(totalLocked[token] >= amount, \"Multichain: overdraw\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "ac_cross_chain_supply_integrity",
+      "category": "asset_conservation",
+      "description": "The total supply of a wrapped token on the destination chain must equal the total amount of the corresponding native token locked in the source chain bridge contract.",
+      "predicate": "DestinationChain.WrappedToken.totalSupply() == SourceChain.Bridge.totalLocked[nativeToken]",
+      "solidity_assertion": "require(WrappedToken(destToken).totalSupply() == totalLocked[sourceToken]);",
       "related_edges": [
         "e1",
         "e3"
       ]
     },
     {
-      "invariant_id": "asset_conservation_no_negative_balance",
-      "category": "asset_conservation",
-      "description": "No account balance of the wrapped token may become negative after any transfer or mint operation.",
-      "predicate": "balanceOf[addr] >= 0 for all addr",
-      "solidity_assertion": "assert(balanceOf[addr] >= 0);",
-      "related_edges": [
-        "e3",
-        "e4",
-        "e5"
-      ]
-    },
-    {
-      "invariant_id": "asset_conservation_total_supply_consistency",
-      "category": "asset_conservation",
-      "description": "The sum of all wrapped token balances must equal the total minted amount.",
-      "predicate": "sum_{addr}(balanceOf[addr]) == totalMinted[token]",
-      "solidity_assertion": "assert(getTotalSupply() == totalMinted[token]);",
-      "related_edges": [
-        "e3",
-        "e4",
-        "e5"
-      ]
-    },
-    {
-      "invariant_id": "asset_conservation_unlock_reduces_locked",
-      "category": "asset_conservation",
-      "description": "When an unlock is performed, the total locked amount is decreased by the unlocked amount.",
-      "predicate": "totalLocked[token] == totalLockedPrev[token] - amount",
-      "solidity_assertion": "assert(totalLocked[token] == totalLockedPrev - amount);",
+      "invariant_id": "auth_unlock_by_authorized_mpc",
+      "category": "authorization",
+      "description": "Unlocking assets must be initiated by an authorized party, such as an MPC-controlled address. The ATG's `msg.sender == address(this)` is interpreted as a placeholder for proper MPC authorization.",
+      "predicate": "is_authorized_mpc(msg.sender)",
+      "solidity_assertion": "require(authorizedSigners[msg.sender], \"Multichain: unauthorized signer\");",
       "related_edges": [
         "e2"
       ]
     },
     {
-      "invariant_id": "asset_conservation_mint_increases_total",
-      "category": "asset_conservation",
-      "description": "Each successful mint increases the total minted counter by exactly the minted amount.",
-      "predicate": "totalMinted[token] == totalMintedPrev[token] + amount",
-      "solidity_assertion": "assert(totalMinted[token] == totalMintedPrev + amount);",
+      "invariant_id": "auth_mint_requires_valid_signature",
+      "category": "authorization",
+      "description": "Minting wrapped tokens on the destination chain requires a valid cryptographic signature from the MPC node, attesting to a corresponding lock event on the source chain.",
+      "predicate": "verify_mpc_signature(tx_payload, signature)",
+      "solidity_assertion": "require(verifyMPCSignature(keccak256(abi.encode(amount, recipient, sourceTxId)), signature), \"Multichain: invalid signature\");",
       "related_edges": [
         "e3"
       ]
     },
     {
-      "invariant_id": "asset_conservation_fee_not_counted",
-      "category": "asset_conservation",
-      "description": "Fees deducted during minting are not counted toward the equality between locked and minted amounts.",
-      "predicate": "totalLocked[token] == totalMinted[token] - totalFees[token]",
-      "solidity_assertion": "assert(totalLocked[token] == totalMinted[token] - totalFees[token]);",
-      "related_edges": [
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "authorization_unlock_requires_relay_signature",
+      "invariant_id": "auth_recipient_unchanged",
       "category": "authorization",
-      "description": "Unlock can only be executed if the call is signed by the authorized relay (Multisig).",
-      "predicate": "msg.sender == address(this) && verifyRelaySignature(sig)",
-      "solidity_assertion": "require(msg.sender == address(this) && verifyRelaySignature(sig), \"Unauthorized unlock\");",
-      "related_edges": [
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "authorization_mint_requires_valid_proof",
-      "category": "authorization",
-      "description": "Minting of wrapped tokens is allowed only after a valid proof of lock from the source chain is presented.",
-      "predicate": "verifyLockProof(proof) == true",
-      "solidity_assertion": "require(verifyLockProof(proof), \"Invalid lock proof\");",
-      "related_edges": [
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "authorization_lock_caller_is_user",
-      "category": "authorization",
-      "description": "Only an externally owned user can invoke the lock function.",
-      "predicate": "msg.sender == tx.origin",
-      "solidity_assertion": "require(msg.sender == tx.origin, \"Only EOA can lock\");",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "authorization_transfer_requires_sufficient_balance",
-      "category": "authorization",
-      "description": "A transfer of wrapped tokens must check that the sender has enough balance.",
-      "predicate": "balanceOf[msg.sender] >= amount",
-      "solidity_assertion": "require(balanceOf[msg.sender] >= amount, \"Insufficient balance\");",
-      "related_edges": [
-        "e4"
-      ]
-    },
-    {
-      "invariant_id": "authorization_transfer_from_requires_allowance",
-      "category": "authorization",
-      "description": "transferFrom must ensure the spender is allowed to move the specified amount.",
-      "predicate": "allowance[from][msg.sender] >= amount && balanceOf[from] >= amount",
-      "solidity_assertion": "require(allowance[from][msg.sender] >= amount && balanceOf[from] >= amount, \"Allowance or balance insufficient\");",
-      "related_edges": [
-        "e5"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_nonce_processed_once",
-      "category": "uniqueness",
-      "description": "Each lock message nonce can be processed at most once.",
-      "predicate": "processedNonce[nonce] == false before processing && set to true after",
-      "solidity_assertion": "require(!processedNonce[nonce], \"Nonce already processed\"); processedNonce[nonce] = true;",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_mint_idempotent",
-      "category": "uniqueness",
-      "description": "Minting with the same source transaction hash cannot be executed twice.",
-      "predicate": "mintedTxHash[txHash] == false before mint && true after",
-      "solidity_assertion": "require(!mintedTxHash[txHash], \"Tx already minted\"); mintedTxHash[txHash] = true;",
-      "related_edges": [
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_unlock_single_use",
-      "category": "uniqueness",
-      "description": "An unlock operation referencing a specific lock ID can be performed only once.",
-      "predicate": "unlockedId[lockId] == false before && true after",
-      "solidity_assertion": "require(!unlockedId[lockId], \"Lock already unlocked\"); unlockedId[lockId] = true;",
-      "related_edges": [
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_relay_message_order",
-      "category": "uniqueness",
-      "description": "Relay messages must be processed in strictly increasing sequence numbers per source chain.",
-      "predicate": "seqNum == lastSeqNum[source] + 1",
-      "solidity_assertion": "require(seqNum == lastSeqNum[source] + 1, \"Out of order relay\"); lastSeqNum[source] = seqNum;",
+      "description": "The recipient of an unlock or mint operation must match the recipient specified in the MPC-signed payload, preventing relayers from redirecting funds.",
+      "predicate": "tx.recipient == signed_payload.recipient",
+      "solidity_assertion": "require(recipient == signedMessage.recipient, \"Multichain: recipient mismatch\");",
       "related_edges": [
         "e2",
         "e3"
       ]
     },
     {
-      "invariant_id": "timeliness_refund_after_timeout",
+      "invariant_id": "auth_amount_unchanged",
+      "category": "authorization",
+      "description": "The amount of tokens in an unlock or mint operation must match the amount specified in the MPC-signed payload, preventing unauthorized changes to the transaction value.",
+      "predicate": "tx.amount == signed_payload.amount",
+      "solidity_assertion": "require(amount == signedMessage.amount, \"Multichain: amount mismatch\");",
+      "related_edges": [
+        "e2",
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "auth_mint_has_corresponding_lock",
+      "category": "authorization",
+      "description": "The MPC network must only sign a message to mint tokens if it has verified a corresponding, valid lock event on the source chain.",
+      "predicate": "is_signed(mint_tx) => exists_on_source_chain(mint_tx.lock_event)",
+      "solidity_assertion": "require(sourceChainBridge.isLockEventValid(sourceTxId), \"Multichain: invalid source lock event\");",
+      "related_edges": [
+        "e1",
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "uniq_source_tx_hash_consumed_once",
+      "category": "uniqueness",
+      "description": "A source chain lock transaction, identified by its unique hash, can only be used once to authorize a mint on the destination chain, preventing replay attacks and double minting.",
+      "predicate": "forall(tx_hash): count(mint_tx where mint_tx.source_hash == tx_hash) <= 1",
+      "solidity_assertion": "require(!isTxHashUsed[sourceChainId][sourceTxHash], \"Multichain: transaction already processed\");",
+      "related_edges": [
+        "e1",
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "uniq_burn_tx_hash_consumed_once",
+      "category": "uniqueness",
+      "description": "A destination chain burn transaction can only be used once to authorize an unlock on the source chain, preventing replay attacks and double withdrawals.",
+      "predicate": "forall(tx_hash): count(unlock_tx where unlock_tx.dest_hash == tx_hash) <= 1",
+      "solidity_assertion": "require(!isTxHashUsed[destChainId][burnTxHash], \"Multichain: transaction already processed\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "uniq_mark_hash_as_used",
+      "category": "uniqueness",
+      "description": "After processing a cross-chain transaction, its unique identifier must be immediately marked as used to prevent it from being re-processed.",
+      "predicate": "after(process(tx_hash)): is_used(tx_hash)",
+      "solidity_assertion": "isTxHashUsed[chainId][txHash] = true;",
+      "related_edges": [
+        "e2",
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "time_refund_after_timeout",
       "category": "timeliness",
-      "description": "If a lock remains unprocessed beyond LOCK_TIMEOUT, the user can reclaim the locked tokens.",
-      "predicate": "block.timestamp >= lockTimestamp[lockId] + LOCK_TIMEOUT => userCanRefund",
-      "solidity_assertion": "require(block.timestamp >= lockTimestamp[lockId] + LOCK_TIMEOUT, \"Lock not timed out\"); refund(lockId);",
+      "description": "If a cross-chain transfer is not completed within a specified timeout period, the original sender must be able to reclaim their locked assets.",
+      "predicate": "now > lock.timestamp + TIMEOUT => can_refund(lock)",
+      "solidity_assertion": "require(block.timestamp > lockEvents[txId].timestamp + TIMEOUT, \"Multichain: timeout not expired\");",
       "related_edges": [
         "e1"
       ]
     },
     {
-      "invariant_id": "timeliness_unlock_before_expiry",
+      "invariant_id": "time_no_refund_if_completed",
       "category": "timeliness",
-      "description": "Unlock must occur before the lock timeout expires; otherwise the lock becomes refundable.",
-      "predicate": "block.timestamp < lockTimestamp[lockId] + LOCK_TIMEOUT when unlock called",
-      "solidity_assertion": "require(block.timestamp < lockTimestamp[lockId] + LOCK_TIMEOUT, \"Lock expired\");",
+      "description": "A refund for a locked transaction can only be processed if the corresponding mint/unlock has not already occurred on the destination chain.",
+      "predicate": "can_refund(lock) => !is_completed(lock)",
+      "solidity_assertion": "require(!isTxHashUsed[destChainId][destTxHash], \"Multichain: already executed on destination\");",
       "related_edges": [
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "timeliness_mint_only_after_lock_confirmed",
-      "category": "timeliness",
-      "description": "Minting can only be executed after the corresponding lock transaction is confirmed on the source chain.",
-      "predicate": "sourceTxConfirmed[txHash] == true before mint",
-      "solidity_assertion": "require(sourceTxConfirmed[txHash], \"Source lock not confirmed\");",
-      "related_edges": [
+        "e1",
         "e3"
       ]
     },
     {
-      "invariant_id": "timeliness_nonce_expiration",
+      "invariant_id": "time_refund_to_original_sender",
       "category": "timeliness",
-      "description": "A nonce older than MAX_NONCE_AGE is considered stale and must be rejected.",
-      "predicate": "block.timestamp - nonceTimestamp[nonce] <= MAX_NONCE_AGE",
-      "solidity_assertion": "require(block.timestamp - nonceTimestamp[nonce] <= MAX_NONCE_AGE, \"Stale nonce\");",
+      "description": "Only the original user who initiated the lock transaction is authorized to claim a refund for it.",
+      "predicate": "refund(lock) => msg.sender == lock.sender",
+      "solidity_assertion": "require(msg.sender == lockEvents[txId].sender, \"Multichain: not original sender\");",
       "related_edges": [
-        "e1",
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "timeliness_relay_signature_expiry",
-      "category": "timeliness",
-      "description": "Relay signatures carry an expiry timestamp; they are invalid after that time.",
-      "predicate": "block.timestamp <= sigExpiry",
-      "solidity_assertion": "require(block.timestamp <= sigExpiry, \"Relay signature expired\");",
-      "related_edges": [
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "authorization_mint_cannot_exceed_locked",
-      "category": "authorization",
-      "description": "The amount minted for a given lock cannot exceed the amount originally locked.",
-      "predicate": "mintedAmount[lockId] <= lockedAmount[lockId]",
-      "solidity_assertion": "require(mintedAmount[lockId] <= lockedAmount[lockId], \"Mint exceeds locked\");",
-      "related_edges": [
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "asset_conservation_partial_refund_preserves_total",
-      "category": "asset_conservation",
-      "description": "When a partial refund occurs after timeout, the sum of refunded and still locked amounts equals the original locked amount.",
-      "predicate": "refundedAmount[lockId] + remainingLocked[lockId] == lockedAmount[lockId]",
-      "solidity_assertion": "assert(refundedAmount[lockId] + remainingLocked[lockId] == lockedAmount[lockId]);",
-      "related_edges": [
-        "e1",
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "authorization_transfer_requires_nonzero_recipient",
-      "category": "authorization",
-      "description": "Transfers (both direct and via transferFrom) must not send tokens to the zero address.",
-      "predicate": "to != address(0)",
-      "solidity_assertion": "require(to != address(0), \"Transfer to zero address\");",
-      "related_edges": [
-        "e4",
-        "e5"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_transfer_idempotent",
-      "category": "uniqueness",
-      "description": "Each transfer operation is identified by a unique transaction hash and cannot be replayed.",
-      "predicate": "processedTxHash[txHash] == false before && true after",
-      "solidity_assertion": "require(!processedTxHash[txHash], \"Transfer replay\"); processedTxHash[txHash] = true;",
-      "related_edges": [
-        "e4",
-        "e5"
+        "e1"
       ]
     }
   ]

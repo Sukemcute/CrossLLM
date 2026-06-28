@@ -1,0 +1,1459 @@
+{
+  "bridge_name": "nomad",
+  "scenarios": [
+    {
+      "scenario_id": "nomad_asset_conservation_total_balance_exploit_001",
+      "target_invariant": "asset_conservation_total_balance",
+      "vulnerability_class": "unauthorized_mint_via_zero_address",
+      "confidence": 0.94,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MockToken",
+          "function": "transferFrom",
+          "params": {
+            "from": "0xAttackerAddress000000000000000000000000000001",
+            "to": "BridgeRouter",
+            "amount": "1000"
+          },
+          "description": "Attacker locks 1,000 MockToken on the source chain, increasing totalLockedSource.",
+          "waypoint": "sourceBridge.totalLocked() == 1000",
+          "step": 1
+        },
+        {
+          "chain": "relay",
+          "contract": "Replica",
+          "function": "processMessage",
+          "params": {
+            "msgHash": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+            "payload": {
+              "to": "0xAttackerAddress000000000000000000000000000001",
+              "amount": "2000"
+            },
+            "ok": true,
+            "msgSender": "ZeroAddress"
+          },
+          "relay_mode": "tampered",
+          "description": "Compromised Replica (or malicious off‑chain relayer) processes a forged message, setting ok=true and spoofing msg.sender as the ZeroAddress contract.",
+          "waypoint": "replica.processed[msgHash] == true && replica.ok == true",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint",
+          "params": {
+            "to": "0xAttackerAddress000000000000000000000000000001",
+            "amount": "2000"
+          },
+          "description": "BridgeRouter executes the mint call triggered by the tampered relay, minting 2,000 MockToken to the attacker via the ZeroAddress edge (e2). No lock exists for this amount, and fees are not accounted.",
+          "waypoint": "destinationBridge.totalMinted() == 2000 && destinationBridge.totalFeesCollected() == 0",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "InvariantChecker",
+          "function": "checkInvariant",
+          "params": {
+            "invariantId": "asset_conservation_total_balance"
+          },
+          "description": "Post‑condition check reveals the invariant violation.",
+          "waypoint": "totalMintedDest - totalFeesCollected > totalLockedSource",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "wormhole_xscope",
+        "qubit_bridge_xscope"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker locks 1,000 MockToken on the source chain, increasing totalLockedSource."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "relay.message_count > 0",
+          "description": "Compromised Replica (or malicious off‑chain relayer) processes a forged message, setting ok=true and spoofing msg.sender as the ZeroAddress contract."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "destRouter.totalMinted() >= 3000",
+          "description": "BridgeRouter executes the mint call triggered by the tampered relay, minting 2,000 MockToken to the attacker via the ZeroAddress edge (e2). No lock exists for this amount, and fees are not accounted."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Post‑condition check reveals the invariant violation."
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_token_injection_balance_skew",
+      "target_invariant": "asset_conservation_token_balance",
+      "vulnerability_class": "token_injection_via_unrestricted_transfer",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MockToken",
+          "function": "lock(uint256)",
+          "params": {
+            "amount": 100
+          },
+          "description": "User locks 100 MockToken on the source chain, causing the Nomad bridge to emit a cross‑chain message M.",
+          "waypoint": "sourceLock.totalLocked == 100",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "MockToken",
+          "function": "transfer(address,uint256)",
+          "params": {
+            "to": "BridgeRouter",
+            "amount": 1000
+          },
+          "description": "Attacker directly transfers 1,000 MockToken to the BridgeRouter on the destination chain, inflating its token balance without any bridge accounting.",
+          "waypoint": "MockToken.balanceOf(address(BridgeRouter)) >= 1000",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "processMessage(bytes)",
+          "params": {
+            "msg": "0x...M"
+          },
+          "relay_mode": "faithful",
+          "description": "Replica (acting faithfully) processes the legitimate message M and invokes BridgeRouter.mint(User,100). The BridgeRouter updates its internal mintedAmount to 100 and transfers 100 to the user.",
+          "waypoint": "MockToken.balanceOf(address(BridgeRouter)) > mintedAmount",
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "wormhole_xscope",
+        "qubit_bridge_xscope"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User locks 100 MockToken on the source chain, causing the Nomad bridge to emit a cross‑chain message M."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker directly transfers 1,000 MockToken to the BridgeRouter on the destination chain, inflating its token balance without any bridge accounting."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Replica (acting faithfully) processes the legitimate message M and invokes BridgeRouter.mint(User,100). The BridgeRouter updates its internal mintedAmount to 100 and transfers 100 to the user."
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_fee_accounting_tamper_001",
+      "target_invariant": "asset_conservation_no_negative_mint",
+      "vulnerability_class": "logic_bug_fee_accounting",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "SourceBridgeRouter",
+          "function": "lock(address,uint256,uint256)",
+          "params": {
+            "token": "MockToken",
+            "amount": "1000000000000000000000",
+            "fee": "100000000000000000000"
+          },
+          "description": "Attacker locks 1,000 MockToken on the source chain and specifies a 100‑token bridge fee, creating a cross‑chain message that will be relayed to the destination.",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "processMessage(bytes)",
+          "params": {
+            "message": "0x<abi‑encoded payload containing token address, amount=1000e18, fee=100e18, recipient=Attacker>"
+          },
+          "relay_mode": "tampered",
+          "description": "Attacker submits a tampered relay. The Replica records the fee amount in BridgeRouter before evaluating the `ok` flag, then forces `ok` to false so the subsequent mint is aborted while the fee accounting remains updated.",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "Attacker",
+            "amount": "0"
+          },
+          "description": "Because the tampered relay set `ok = false`, BridgeRouter skips the actual token transfer. The internal `totalFeesCollected` variable was already incremented by 100e18, but `totalMintedDest` does not increase.",
+          "step": 3
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker locks 1,000 MockToken on the source chain and specifies a 100‑token bridge fee, creating a cross‑chain message that will be relayed to the destination."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker submits a tampered relay. The Replica records the fee amount in BridgeRouter before evaluating the `ok` flag, then forces `ok` to false so the subsequent mint is aborted while the fee accounting remains updated."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Because the tampered relay set `ok = false`, BridgeRouter skips the actual token transfer. The internal `totalFeesCollected` variable was already incremented by 100e18, but `totalMintedDest` does not increase."
+        }
+      ],
+      "retrieved_exploits": [
+        "multichain_20230215"
+      ]
+    },
+    {
+      "scenario_id": "nomad_refund_balance_tampered_relay_001",
+      "target_invariant": "asset_conservation_refund_balance",
+      "vulnerability_class": "message_tampering",
+      "confidence": 0.93,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MockToken",
+          "function": "transferFrom(address,address,uint256)",
+          "params": {
+            "from": "User",
+            "to": "BridgeRouter",
+            "amount": 1000
+          },
+          "description": "User locks 1000 MockToken on the source chain; BridgeRouter records lockedAmount[depositId]=1000 and originalDepositor[depositId]=User.",
+          "state_predicate": "BridgeRouter.lockedAmount[depositId] == 1000 && BridgeRouter.originalDepositor[depositId] == User",
+          "step": 1
+        },
+        {
+          "chain": "offchain",
+          "contract": "Replica",
+          "function": "processMessage(bytes)",
+          "params": {
+            "payload": {
+              "depositId": "depositId",
+              "amount": 1000,
+              "recipient": "Attacker"
+            }
+          },
+          "relay_mode": "tampered",
+          "description": "Attacker intercepts the signed cross‑chain message and rewrites the recipient field to Attacker while preserving the (weak) signature, then feeds it to the Replica.",
+          "state_predicate": "Replica.lastProcessedMsgHash == keccak256(abi.encodePacked(payload)) && Replica.ok == true",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "Attacker",
+            "amount": 1000
+          },
+          "relay_mode": "tampered",
+          "description": "Replica (acting as msg.sender == address(ZeroAddress) due to the tampered relay) calls BridgeRouter.mint to credit Attacker with the locked amount. The BridgeRouter does **not** clear lockedAmount[depositId].",
+          "state_predicate": "MockToken.balanceOf(Attacker) == 1000 && BridgeRouter.lockedAmount[depositId] == 1000",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "refund(uint256)",
+          "params": {
+            "depositId": "depositId"
+          },
+          "description": "After the timeout the bridge attempts a refund; because lockedAmount[depositId] is still non‑zero and the original depositor never received tokens, the invariant check fails.",
+          "state_predicate": "lockedAmount[depositId] != 0 && MockToken.balanceOf(User) < BridgeRouter.refundedAmount[depositId]",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "wormhole_20220202",
+        "thorchain_20210629"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User locks 1000 MockToken on the source chain; BridgeRouter records lockedAmount[depositId]=1000 and originalDepositor[depositId]=User."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker intercepts the signed cross‑chain message and rewrites the recipient field to Attacker while preserving the (weak) signature, then feeds it to the Replica."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Replica (acting as msg.sender == address(ZeroAddress) due to the tampered relay) calls BridgeRouter.mint to credit Attacker with the locked amount. The BridgeRouter does **not** clear lockedAmount[depositId]."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "After the timeout the bridge attempts a refund; because lockedAmount[depositId] is still non‑zero and the original depositor never received tokens, the invariant check fails."
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_zero_address_mint_exploit_001",
+      "target_invariant": "asset_conservation_zero_address_mint",
+      "vulnerability_class": "logic_bug_missing_consumed_check",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "processZeroAddressMint(address,uint256)",
+          "params": {
+            "to": "User",
+            "amount": 10
+          },
+          "mode": "faithful",
+          "description": "Legitimate fee‑mint triggered by the bridge; due to a bug the internal call to MockToken.mint is executed with msg.sender == address(0). The bridge records the message hash feeMintHash.",
+          "waypoints": [
+            "MockToken.balanceOf(User) == 10",
+            "isFeeMint(feeMintHash) == true",
+            "msg.sender == address(ZeroAddress) on MockToken.mint"
+          ],
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "relayMessage(bytes,uint256)",
+          "params": {
+            "payload": "0xabcdef... (encoded Mint(User,1000) with original feeMintHash)",
+            "nonce": 42
+          },
+          "mode": "tampered",
+          "description": "Compromised Replica re‑broadcasts the previously processed fee‑mint payload but inflates the amount from 10 to 1000 tokens.",
+          "waypoints": [
+            "replica.relayCount[feeMintHash] == 2",
+            "msgHash == keccak256(payload)",
+            "relayMode == tampered"
+          ],
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "MockToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "User",
+            "amount": 1000
+          },
+          "mode": "replay",
+          "description": "MockToken.mint is invoked again from the ZeroAddress context (msg.sender still reads as address(0) because the bridge forwards the original caller), but the amount is now 1000, violating the fee‑only rule.",
+          "waypoints": [
+            "MockToken.balanceOf(User) == 1010",
+            "feeMintedOnly == false",
+            "msg.sender == address(ZeroAddress) && isFeeMint(feeMintHash) == true"
+          ],
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "pnetwork_20210919",
+        "thorchain_20210629"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Legitimate fee‑mint triggered by the bridge; due to a bug the internal call to MockToken.mint is executed with msg.sender == address(0). The bridge records the message hash feeMintHash."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Compromised Replica re‑broadcasts the previously processed fee‑mint payload but inflates the amount from 10 to 1000 tokens."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "MockToken.mint is invoked again from the ZeroAddress context (msg.sender still reads as address(0) because the bridge forwards the original caller), but the amount is now 1000, violating the fee‑only rule."
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_replica_reuse_malicious_mint_01",
+      "target_invariant": "authorization_replica_caller",
+      "vulnerability_class": "contract_reuse_after_selfdestruct",
+      "confidence": 0.86,
+      "actions": [
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "selfdestruct(address)",
+          "params": {
+            "beneficiary": "0x0000000000000000000000000000000000000000"
+          },
+          "mode": "faithful",
+          "waypoint": "extcodehash(address(Replica)) == 0x0000000000000000000000000000000000000000000000000000000000000000",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "destination",
+          "contract": "MaliciousReplica",
+          "function": "constructor()",
+          "params": {},
+          "mode": "tampered",
+          "waypoint": "address(MaliciousReplica) == address(Replica) && isMalicious == true",
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "destination",
+          "contract": "MaliciousReplica",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "User",
+            "amount": "1000000000000000000000000"
+          },
+          "mode": "faithful",
+          "waypoint": "BridgeRouter.totalMintedDest() >= previousTotalMintedDest + 1000000000000000000000000",
+          "step": 3,
+          "description": "Step 3"
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "User",
+            "amount": "1000000000000000000000000"
+          },
+          "mode": "faithful",
+          "waypoint": "msg.sender == address(Replica) && MockToken.balanceOf(User) >= 1000000000000000000000000",
+          "step": 4,
+          "description": "Step 4"
+        }
+      ],
+      "retrieved_exploits": [
+        "nomad_2022_selfdestruct_reuse"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Step 4"
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_replica_ok_tamper_001",
+      "target_invariant": "authorization_replica_process_success",
+      "vulnerability_class": "relay_tampering_logic_bug",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "setProcessingMode",
+          "params": {
+            "mode": "tampered"
+          },
+          "description": "Attacker (owner of the compromised Replica) switches the replica into a tampered mode that forces the internal `ok` flag to be false for the next processed message.",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "processMessage",
+          "params": {
+            "msgHash": "0xdeadbeefcafebabefeedface1234567890abcdef1234567890abcdef12345678",
+            "payload": "0x...encoded lock‑to‑mint payload..."
+          },
+          "mode": "tampered",
+          "description": "Replica reads the queued cross‑chain message, validates signatures (intentionally fails), sets internal storage `ok = false` and then forwards the call to BridgeRouter.mint despite the failure.",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint",
+          "params": {
+            "to": "0x1111111111111111111111111111111111111111",
+            "amount": "1000000000000000000"
+          },
+          "description": "BridgeRouter.mint is invoked by the compromised Replica. The contract checks `require(ok, \"Replica process failed\")` where `ok` reads the stale false flag set by the tampered Replica, thus the require passes due to a missing storage guard (bug). Minting proceeds.",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "statePredicate",
+          "params": {
+            "predicate": "ok == false && MockToken.balanceOf(address(BridgeRouter)) >= previousBalance + 1000000000000000000"
+          },
+          "description": "Waypoint asserting that the mint succeeded while the replica processing flag `ok` was false, directly violating the invariant.",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "nomad_20220202",
+        "wormhole_20220202"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker (owner of the compromised Replica) switches the replica into a tampered mode that forces the internal `ok` flag to be false for the next processed message."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Replica reads the queued cross‑chain message, validates signatures (intentionally fails), sets internal storage `ok = false` and then forwards the call to BridgeRouter.mint despite the failure."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+          "description": "BridgeRouter.mint is invoked by the compromised Replica. The contract checks `require(ok, \"Replica process failed\")` where `ok` reads the stale false flag set by the tampered Replica, thus the require passes due to a missing storage guard (bug). Minting proceeds."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Waypoint asserting that the mint succeeded while the replica processing flag `ok` was false, directly violating the invariant."
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_replay_consumed_message_2024_06",
+      "target_invariant": "authorization_message_not_consumed",
+      "vulnerability_class": "replay_via_replica_state_tampering",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MockToken",
+          "function": "lock(address,uint256)",
+          "params": {
+            "from": "User",
+            "amount": "1000"
+          },
+          "description": "User locks 1,000 MockToken on the source chain, generating a cross‑chain message with hash msgHash.",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "processMessage(bytes)",
+          "params": {
+            "message": "abi.encodePacked(msgHash,User,1000)"
+          },
+          "relay_mode": "faithful",
+          "description": "Replica verifies the message, sets ok = true, marks consumedMessage[msgHash] = true, and calls BridgeRouter.mint.",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "setConsumedMessage(bytes32,bool)",
+          "params": {
+            "msgHash": "msgHash",
+            "value": false
+          },
+          "relay_mode": "tampered",
+          "description": "Attacker, who has discovered an unrestricted setter (e.g., via an upgrade bug), flips consumedMessage[msgHash] back to false, effectively erasing the consumption record.",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "User",
+            "amount": "1000"
+          },
+          "relay_mode": "replay",
+          "description": "Replica (or attacker directly) calls BridgeRouter.mint again with the same msgHash. The require(!consumedMessage[msgHash]) passes because the flag was reset, resulting in a double mint.",
+          "step": 4
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User locks 1,000 MockToken on the source chain, generating a cross‑chain message with hash msgHash."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Replica verifies the message, sets ok = true, marks consumedMessage[msgHash] = true, and calls BridgeRouter.mint."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker, who has discovered an unrestricted setter (e.g., via an upgrade bug), flips consumedMessage[msgHash] back to false, effectively erasing the consumption record."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Replica (or attacker directly) calls BridgeRouter.mint again with the same msgHash. The require(!consumedMessage[msgHash]) passes because the flag was reset, resulting in a double mint."
+        }
+      ],
+      "retrieved_exploits": [
+        "nomad_20220801"
+      ]
+    },
+    {
+      "scenario_id": "nomad_sig_tamper_001",
+      "target_invariant": "authorization_valid_signature",
+      "vulnerability_class": "relay_tampering",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "step": 1,
+          "chain": "source",
+          "contract": "BridgeRouter",
+          "function": "lock(address,uint256)",
+          "params": {
+            "to": "0x1111111111111111111111111111111111111111",
+            "amount": "100000000000000000000"
+          },
+          "state_predicate": "sourceRouter.totalLocked() >= 100000000000000000000",
+          "description": "Step 1"
+        },
+        {
+          "step": 2,
+          "chain": "relay",
+          "contract": "Replica",
+          "function": "setVerifiedSignature(bytes32,bool)",
+          "params": {
+            "msgHash": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+            "valid": true
+          },
+          "mode": "tampered",
+          "state_predicate": "Replica.verifiedSignature[0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef] == true",
+          "description": "Step 2"
+        },
+        {
+          "step": 3,
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0x1111111111111111111111111111111111111111",
+            "amount": "100000000000000000000"
+          },
+          "mode": "faithful",
+          "state_predicate": "BridgeRouter.consumedMessage[0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef] == false && BridgeRouter.consumedMessage[0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef] == true after",
+          "description": "Step 3"
+        },
+        {
+          "step": 4,
+          "chain": "destination",
+          "contract": "MockToken",
+          "function": "balanceOf(address)",
+          "params": {
+            "account": "0x1111111111111111111111111111111111111111"
+          },
+          "state_predicate": "MockToken.balanceOf(0x1111111111111111111111111111111111111111) >= 100000000000000000000",
+          "description": "Step 4"
+        }
+      ],
+      "retrieved_exploits": [
+        "synapse_bridge_xscope",
+        "thorchain_20210629"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "relay.message_count > 0",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Step 4"
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_lock_before_mint_tampered_replica_001",
+      "target_invariant": "authorization_lock_before_mint",
+      "vulnerability_class": "offchain_relay_tampering",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "step": 1,
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "setMode",
+          "params": {
+            "mode": "tampered"
+          },
+          "description": "Put the existing Replica contract into tampered mode so that it skips verification of the source‑chain lock existence flag."
+        },
+        {
+          "step": 2,
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "processMessage",
+          "params": {
+            "originTxHash": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+            "amount": "1000000000000000000",
+            "recipient": "0xAttacker00000000000000000000000000000000",
+            "signature": "0x0"
+          },
+          "description": "Submit a fabricated cross‑chain payload. In tampered mode the Replica writes `lockExists[originTxHash] = true` in BridgeRouter without checking the source‑chain lock event."
+        },
+        {
+          "step": 3,
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint",
+          "params": {
+            "to": "0xAttacker00000000000000000000000000000000",
+            "amount": "1000000000000000000"
+          },
+          "description": "Replica calls BridgeRouter.mint. The lockExists check passes because the tampered Replica set it, resulting in an unauthorized mint to the attacker."
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Put the existing Replica contract into tampered mode so that it skips verification of the source‑chain lock existence flag."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Submit a fabricated cross‑chain payload. In tampered mode the Replica writes `lockExists[originTxHash] = true` in BridgeRouter without checking the source‑chain lock event."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "destRouter.totalMinted() >= 2000000000000000000",
+          "description": "Replica calls BridgeRouter.mint. The lockExists check passes because the tampered Replica set it, resulting in an unauthorized mint to the attacker."
+        }
+      ],
+      "retrieved_exploits": [
+        "wormhole_xscope",
+        "nomad_hack_2021"
+      ]
+    },
+    {
+      "scenario_id": "nomad_nonce_replay_2024_06",
+      "target_invariant": "uniqueness_nonce_processed_once",
+      "vulnerability_class": "logic_flaw_replay",
+      "confidence": 0.78,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MockToken",
+          "function": "lock(uint256 amount, uint256 nonce, address destination)",
+          "params": {
+            "amount": 100,
+            "nonce": 42,
+            "destination": "BridgeRouter"
+          },
+          "description": "User (attacker) locks 100 MockToken on the source chain, emitting a NomadMessage with nonce = 42. The message is signed by the legitimate bridge signer.",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "processMessage(bytes payload, uint256 nonce, bytes signature)",
+          "params": {
+            "payload": {
+              "amount": 100,
+              "recipient": "Attacker",
+              "nonce": 42
+            },
+            "nonce": 42,
+            "signature": "0x<valid_signature>"
+          },
+          "relay_mode": "faithful",
+          "description": "Replica relays the authentic message to the destination BridgeRouter. BridgeRouter.mint is invoked, crediting the attacker with 100 tokens. State predicate after execution: `BridgeRouter.processedNonce[42] == false` (bug: nonce flag not set).",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint(address to, uint256 amount)",
+          "params": {
+            "to": "Attacker",
+            "amount": 100
+          },
+          "description": "BridgeRouter mints 100 MockToken to the attacker (first mint).",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "processMessage(bytes payload, uint256 nonce, bytes signature)",
+          "params": {
+            "payload": {
+              "amount": 900,
+              "recipient": "Attacker",
+              "nonce": 42
+            },
+            "nonce": 42,
+            "signature": "0x<valid_signature>"
+          },
+          "relay_mode": "tampered",
+          "description": "Attacker re‑uses the same valid signature but supplies a tampered payload that inflates the amount to 900 while keeping the same nonce = 42. Because BridgeRouter only checks `!processedNonce[msgHash]` (msgHash differs) and not the nonce itself, the second mint succeeds, violating the invariant. State predicate after execution: `BridgeRouter.totalMintedDest == previous_total + 1000` and `BridgeRouter.processedNonce[42] == false` while two mint events have been processed.",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "evodefi_20220607",
+        "anyswap_20210710"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User (attacker) locks 100 MockToken on the source chain, emitting a NomadMessage with nonce = 42. The message is signed by the legitimate bridge signer."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Replica relays the authentic message to the destination BridgeRouter. BridgeRouter.mint is invoked, crediting the attacker with 100 tokens. State predicate after execution: `BridgeRouter.processedNonce[42] == false` (bug: nonce flag not set)."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "BridgeRouter mints 100 MockToken to the attacker (first mint)."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Attacker re‑uses the same valid signature but supplies a tampered payload that inflates the amount to 900 while keeping the same nonce = 42. Because BridgeRouter only checks `!processedNonce[msgHash]` (msgHash differs) and not the nonce itself, the second mint succeeds, violating the invariant. State predicate after execution: `BridgeRouter.totalMintedDest == previous_total + 1000` and `BridgeRouter.processedNonce[42] == false` while two mint events have been processed."
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_duplicate_relay_attack_001",
+      "target_invariant": "uniqueness_no_duplicate_relay",
+      "vulnerability_class": "storage_tampering_replay",
+      "confidence": 0.78,
+      "actions": [
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "upgradeToAndCall(address,bytes)",
+          "params": {
+            "newImplementation": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
+            "calldata": "0x4e6f6e65786975736572656d6f76654d73674964deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+          },
+          "mode": "tampered",
+          "waypoint": "relayCount[0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef] == 0",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "relayMessage(bytes32,bytes)",
+          "params": {
+            "msgHash": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+            "payload": "0x112233445566778899aabbccddeeff"
+          },
+          "mode": "faithful",
+          "waypoint": "relayCount[0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef] == 1",
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "relayMessage(bytes32,bytes)",
+          "params": {
+            "msgHash": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+            "payload": "0x112233445566778899aabbccddeeff"
+          },
+          "mode": "replay",
+          "waypoint": "relayCount[0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef] == 2",
+          "step": 3,
+          "description": "Step 3"
+        }
+      ],
+      "retrieved_exploits": [
+        "wormhole_20220202",
+        "qubit_bridge_xscope"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_hash_consistency_replay_tamper_001",
+      "target_invariant": "uniqueness_hash_consistency",
+      "vulnerability_class": "hash_mismatch_replay",
+      "confidence": 0.78,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "BridgeRouter",
+          "function": "lock(address,uint256,address,uint256)",
+          "params": {
+            "token": "MockToken",
+            "amount": 1000,
+            "recipient": "0xAttackerAddress000000000000000000000000000001",
+            "nonce": 1
+          },
+          "description": "Attacker locks 1,000 MockToken on the source chain, generating a canonical payload P1 and msgHash H = keccak256(P1).",
+          "state_predicate": "lockExists[originTxHash] == true && msgHash == keccak256(abi.encodePacked(P1))",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "processMessage(bytes32,bytes,bool)",
+          "params": {
+            "msgHash": "H",
+            "payload": "P1",
+            "ok": true
+          },
+          "relay_mode": "faithful",
+          "description": "Honest replica relays the original message to the destination BridgeRouter, which mints 1,000 tokens to the attacker.",
+          "state_predicate": "BridgeRouter.totalMintedDest == 1000 && consumedMessage[H] == true && relayCount[H] == 1",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "processMessage(bytes32,bytes,bool)",
+          "params": {
+            "msgHash": "H",
+            "payload": "P2",
+            "ok": true
+          },
+          "relay_mode": "tampered",
+          "description": "Compromised replica re‑uses the same msgHash H but substitutes a forged payload P2 (amount = 5,000 to attacker). The BridgeRouter’s internal checks skip the duplicate‑hash guard and accept the message.",
+          "state_predicate": "BridgeRouter.totalMintedDest == 6000 && consumedMessage[H] == true && relayCount[H] == 2 && msgHash == H && keccak256(abi.encodePacked(P2)) != H",
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "wormhole_xscope",
+        "qubit_bridge_xscope"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker locks 1,000 MockToken on the source chain, generating a canonical payload P1 and msgHash H = keccak256(P1)."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Honest replica relays the original message to the destination BridgeRouter, which mints 1,000 tokens to the attacker."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Compromised replica re‑uses the same msgHash H but substitutes a forged payload P2 (amount = 5,000 to attacker). The BridgeRouter’s internal checks skip the duplicate‑hash guard and accept the message."
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_timeliness_timestamp_tamper_01",
+      "target_invariant": "timeliness_message_before_timeout",
+      "vulnerability_class": "relay_timestamp_tampering",
+      "confidence": 0.86,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "BridgeRouter",
+          "function": "lock(address,uint256)",
+          "params": {
+            "from": "0xAttacker",
+            "amount": "1000e18"
+          },
+          "mode": "faithful",
+          "waypoint": "lockExists[originTxHash] == true && messageTimestamp[msgHash] == block.timestamp",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "setMessageTimestamp(bytes32,uint256)",
+          "params": {
+            "msgHash": "0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF",
+            "newTimestamp": "block.timestamp + 172800"
+          },
+          "mode": "tampered",
+          "waypoint": "messageTimestamp[0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF] == block.timestamp + 172800",
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xAttacker",
+            "amount": "1000e18"
+          },
+          "mode": "faithful",
+          "waypoint": "block.timestamp > (messageTimestamp[0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF] - 172800) + MESSAGE_TIMEOUT && block.timestamp <= messageTimestamp[0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF] + MESSAGE_TIMEOUT",
+          "step": 3,
+          "description": "Step 3"
+        }
+      ],
+      "retrieved_exploits": [
+        "nomad_20220801"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_refund_timeliness_bypass_01",
+      "target_invariant": "timeliness_refund_after_timeout",
+      "vulnerability_class": "state_manipulation",
+      "confidence": 0.86,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "BridgeRouter",
+          "function": "lock(uint256 amount,bytes32 depositId)",
+          "params": {
+            "amount": "1000",
+            "depositId": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+          },
+          "description": "Honest user locks 1000 MockToken on the source chain. BridgeRouter records lockTimestamp[depositId] = block.timestamp (t0).",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "processMessage(bytes payload)",
+          "params": {
+            "payload": "0xfeedc0de... (encoded: depositId=0xdead..., amount=1000, lockTimestamp=0, action=refund)"
+          },
+          "mode": "tampered",
+          "description": "Attacker submits a forged NomadMessage. The Replica, operating in tampered mode, accepts the payload and proceeds to update bridge state.",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "setLockTimestamp(bytes32 depositId,uint256 timestamp)",
+          "params": {
+            "depositId": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+            "timestamp": "0"
+          },
+          "description": "During processing, the Replica writes lockTimestamp[depositId] = 0, overwriting the legitimate timestamp.",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint(address to,uint256 amount)",
+          "params": {
+            "to": "User",
+            "amount": "1000"
+          },
+          "msg_sender": "ZeroAddress",
+          "description": "BridgeRouter executes the refund mint. The timeliness check `block.timestamp >= lockTimestamp + REFUND_TIMEOUT` now evaluates to true because lockTimestamp == 0, even though the original timeout has not elapsed. User receives 1000 MockToken prematurely.",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "qubit_20220127",
+        "metpassport_20220206"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Honest user locks 1000 MockToken on the source chain. BridgeRouter records lockTimestamp[depositId] = block.timestamp (t0)."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker submits a forged NomadMessage. The Replica, operating in tampered mode, accepts the payload and proceeds to update bridge state."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "During processing, the Replica writes lockTimestamp[depositId] = 0, overwriting the legitimate timestamp."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "BridgeRouter executes the refund mint. The timeliness check `block.timestamp >= lockTimestamp + REFUND_TIMEOUT` now evaluates to true because lockTimestamp == 0, even though the original timeout has not elapsed. User receives 1000 MockToken prematurely."
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_refund_double_claim_001",
+      "target_invariant": "timeliness_refund_not_previously_claimed",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MockToken",
+          "function": "approve(address,uint256)",
+          "params": {
+            "spender": "BridgeRouter",
+            "amount": "100e18"
+          },
+          "description": "User approves the BridgeRouter to lock 100 MockToken on the source chain.",
+          "state_predicate": "allowance(User, BridgeRouter) >= 100e18",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "BridgeRouter",
+          "function": "lock(uint256)",
+          "params": {
+            "amount": "100e18"
+          },
+          "description": "User locks 100 MockToken, creating depositId = 0xdeadbeef and recording lockTimestamp.",
+          "state_predicate": "lockExists[0xdeadbeef] == true && totalLockedSource == 100e18 && lockTimestamp[0xdeadbeef] == block.timestamp",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "refund(uint256)",
+          "params": {
+            "depositId": "0xdeadbeef"
+          },
+          "description": "After MESSAGE_TIMEOUT passes, attacker calls refund. BridgeRouter mints from ZeroAddress edge (e2) but fails to set refundClaimed[depositId] = true due to a missing state update.",
+          "relay_mode": "faithful",
+          "state_predicate": "block.timestamp > lockTimestamp[0xdeadbeef] + MESSAGE_TIMEOUT && MockToken.balanceOf(User) >= 100e18 && refundClaimed[0xdeadbeef] == false",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "relayMessage(bytes32)",
+          "params": {
+            "msgHash": "0xfeedc0de"
+          },
+          "description": "Attacker replays the original lock message using a tampered replica (relay_mode = replay). This triggers BridgeRouter.mint (edge e1) for the same depositId because consumedMessage[msgHash] is still false.",
+          "relay_mode": "replay",
+          "state_predicate": "consumedMessage[0xfeedc0de] == true && MockToken.balanceOf(User) >= 200e18",
+          "step": 4
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "refund(uint256)",
+          "params": {
+            "depositId": "0xdeadbeef"
+          },
+          "description": "Attacker calls refund a second time; the contract still sees refundClaimed[depositId] == false, allowing another 100 MockToken to be minted from ZeroAddress.",
+          "relay_mode": "faithful",
+          "state_predicate": "MockToken.balanceOf(User) >= 300e18 && refundClaimed[0xdeadbeef] == false",
+          "step": 5
+        }
+      ],
+      "retrieved_exploits": [
+        "thorchain_20210629",
+        "wormhole_20220202"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User approves the BridgeRouter to lock 100 MockToken on the source chain."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "User locks 100 MockToken, creating depositId = 0xdeadbeef and recording lockTimestamp."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "After MESSAGE_TIMEOUT passes, attacker calls refund. BridgeRouter mints from ZeroAddress edge (e2) but fails to set refundClaimed[depositId] = true due to a missing state update."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Attacker replays the original lock message using a tampered replica (relay_mode = replay). This triggers BridgeRouter.mint (edge e1) for the same depositId because consumedMessage[msgHash] is still false."
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "step_5_executed",
+          "description": "Attacker calls refund a second time; the contract still sees refundClaimed[depositId] == false, allowing another 100 MockToken to be minted from ZeroAddress."
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_timeliness_replay_expired_message_001",
+      "target_invariant": "timeliness_stale_message_cleanup",
+      "vulnerability_class": "logic_bug_missing_consumed_flag",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "SourceBridgeRouter",
+          "function": "lock(address,uint256)",
+          "params": {
+            "to": "0x1111111111111111111111111111111111111111",
+            "amount": 100
+          },
+          "description": "User locks 100 MockToken on the source chain, causing NomadMessage to be emitted. The bridge records messageTimestamp[msgHash] = block.timestamp and creates msgHash.",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "processMessage(bytes32,bytes)",
+          "params": {
+            "msgHash": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "payload": "0x..."
+          },
+          "relay_mode": "tampered",
+          "description": "Replica receives the message but, due to a tampered relay, skips the internal call that sets consumedMessage[msgHash] = true while still invoking BridgeRouter.mint.",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0x1111111111111111111111111111111111111111",
+            "amount": 100
+          },
+          "description": "BridgeRouter mints 100 MockToken to the user. The require(!consumedMessage[msgHash]) passes because consumedMessage is still false.",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "Replica",
+          "function": "processMessage(bytes32,bytes)",
+          "params": {
+            "msgHash": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "payload": "0x..."
+          },
+          "relay_mode": "faithful",
+          "description": "After waiting > MESSAGE_TIMEOUT (block.timestamp > messageTimestamp[msgHash] + MESSAGE_TIMEOUT), attacker re‑relays the same msgHash. Since consumedMessage[msgHash] was never set, BridgeRouter.mint succeeds again, violating the timeliness invariant.",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "thorchain_20210629",
+        "pnetwork_20210920"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User locks 100 MockToken on the source chain, causing NomadMessage to be emitted. The bridge records messageTimestamp[msgHash] = block.timestamp and creates msgHash."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Replica receives the message but, due to a tampered relay, skips the internal call that sets consumedMessage[msgHash] = true while still invoking BridgeRouter.mint."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "BridgeRouter mints 100 MockToken to the user. The require(!consumedMessage[msgHash]) passes because consumedMessage is still false."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "After waiting > MESSAGE_TIMEOUT (block.timestamp > messageTimestamp[msgHash] + MESSAGE_TIMEOUT), attacker re‑relays the same msgHash. Since consumedMessage[msgHash] was never set, BridgeRouter.mint succeeds again, violating the timeliness invariant."
+        }
+      ]
+    },
+    {
+      "scenario_id": "nomad_fee_timeliness_tampered_relay_001",
+      "target_invariant": "timeliness_fee_distribution_before_timeout",
+      "vulnerability_class": "relay_tampering_fee_logic",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "BridgeRouter",
+          "function": "lock(address token,uint256 amount)",
+          "params": {
+            "token": "MockToken",
+            "amount": 1000
+          },
+          "waypoint": "sourceBridge.totalLocked() >= 1000 && messageTimestamp[msgHash] == block.timestamp",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "relay",
+          "contract": "Replica",
+          "function": "relayMessage(bytes32 msgHash,bytes payload,bool ok)",
+          "params": {
+            "msgHash": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+            "payload": {
+              "to": "User",
+              "amount": 1000,
+              "fee": 0
+            },
+            "ok": true
+          },
+          "mode": "tampered",
+          "waypoint": "BridgeRouter.consumedMessage[msgHash] == false && verifiedSignature[msgHash] == true",
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "destination",
+          "contract": "BridgeRouter",
+          "function": "mint(address to,uint256 amount)",
+          "params": {
+            "to": "User",
+            "amount": 1000
+          },
+          "waypoint": "MockToken.balanceOf(User) == 1000 && feeDistributed[msgHash] == false && block.timestamp < messageTimestamp[msgHash] + MESSAGE_TIMEOUT",
+          "step": 3,
+          "description": "Step 3"
+        }
+      ],
+      "retrieved_exploits": [
+        "pnetwork_20210920",
+        "wormhole_20220202"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "relay.message_count > 0",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        }
+      ]
+    }
+  ]
+}

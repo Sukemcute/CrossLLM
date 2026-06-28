@@ -1,0 +1,1292 @@
+{
+  "bridge_name": "orbit",
+  "scenarios": [
+    {
+      "scenario_id": "orbit_reentrancy_negative_locked",
+      "target_invariant": "asset_conservation_nonnegative_locked",
+      "vulnerability_class": "reentrancy",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "step": 1,
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock(address,uint256)",
+          "params": {
+            "user": "User",
+            "amount": 10
+          },
+          "description": "User locks 10 source tokens into the vault.",
+          "state_predicate": "OrbitVault.totalLocked(token) == 10"
+        },
+        {
+          "step": 2,
+          "chain": "source",
+          "contract": "MaliciousRecipient",
+          "function": "fallback()",
+          "params": {},
+          "description": "Contract that will re‑enter the vault during token receipt.",
+          "state_predicate": "true"
+        },
+        {
+          "step": 3,
+          "chain": "source",
+          "contract": "MockMultisig",
+          "function": "triggerUnlock(uint256,address)",
+          "params": {
+            "amount": 10,
+            "to": "MaliciousRecipient"
+          },
+          "description": "Authorized relayer initiates an unlock to the malicious recipient.",
+          "relay_mode": "faithful",
+          "state_predicate": "OrbitVault.totalLocked(token) == 10"
+        },
+        {
+          "step": 4,
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "unlock(address,address,uint256)",
+          "params": {
+            "from": "OrbitVault",
+            "to": "MaliciousRecipient",
+            "amount": 10
+          },
+          "description": "First unlock call transfers wrapped tokens; the transfer triggers the recipient's fallback.",
+          "state_predicate": "OrbitVault.totalLocked(token) == 0"
+        },
+        {
+          "step": 5,
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "unlock(address,address,uint256)",
+          "params": {
+            "from": "OrbitVault",
+            "to": "MaliciousRecipient",
+            "amount": 10
+          },
+          "description": "Re‑entrancy from MaliciousRecipient calls unlock again, subtracting 10 from a zero balance and driving totalLocked negative (or under‑flowing).",
+          "state_predicate": "OrbitVault.totalLocked(token) < 0"
+        }
+      ],
+      "retrieved_exploits": [
+        "nomad_20220801",
+        "multichain_20230715"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User locks 10 source tokens into the vault."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Contract that will re‑enter the vault during token receipt."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Authorized relayer initiates an unlock to the malicious recipient."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "First unlock call transfers wrapped tokens; the transfer triggers the recipient's fallback."
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "step_5_executed",
+          "description": "Re‑entrancy from MaliciousRecipient calls unlock again, subtracting 10 from a zero balance and driving totalLocked negative (or under‑flowing)."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_mint_overmint_replay_2024_01",
+      "target_invariant": "asset_conservation_mint_not_exceed_locked",
+      "vulnerability_class": "unauthorized_mint_replay",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock(address,uint256)",
+          "params": {
+            "to": "0xAttacker",
+            "amount": "1000000000000000000"
+          },
+          "waypoint": "OrbitVault.totalLocked(token) == 1000000000000000000",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "source",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xAttacker",
+            "amount": "1000000000000000000000000"
+          },
+          "mode": "faithful",
+          "waypoint": "WrappedToken.totalMintedWrapped == 1000000000000000000000000",
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "source",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xAttacker",
+            "amount": "1000000000000000000000000"
+          },
+          "mode": "replay",
+          "waypoint": "WrappedToken.totalMintedWrapped == 2000000000000000000000000",
+          "step": 3,
+          "description": "Step 3"
+        }
+      ],
+      "retrieved_exploits": [
+        "qubit_20220127",
+        "wormhole_20220202"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_replay_mint_breaks_asset_conservation_001",
+      "target_invariant": "asset_conservation_locked_equals_minted_plus_refunded",
+      "vulnerability_class": "replay_mint_without_nonce_check",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock(address,uint256)",
+          "params": {
+            "to": "User",
+            "amount": "1000000000000000000000"
+          },
+          "description": "User locks 1,000 token units in the vault, creating lockId L1 and increasing totalLocked[token] to 1,000.",
+          "state_predicate": "totalLocked[token] == 1000000000000000000000 && totalMintedWrapped == 0 && totalRefunded == 0",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "User",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Authorized relayer MockMultisig (msg.sender == authorizedRelayer) mints 1,000 wrapped tokens for the user after observing the lock event.",
+          "state_predicate": "totalLocked[token] == 1000000000000000000000 && totalMintedWrapped == 1000000000000000000000 && totalRefunded == 0",
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "Attacker",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Attacker re‑plays the same mint call (same lock nonce) because the contract does not enforce `!processedNonce[nonce]`. This mints an additional 1,000 wrapped tokens without any extra tokens being locked.",
+          "state_predicate": "totalLocked[token] == 1000000000000000000000 && totalMintedWrapped == 2000000000000000000000 && totalRefunded == 0",
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "qubit_20220127",
+        "nomad_20220223"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User locks 1,000 token units in the vault, creating lockId L1 and increasing totalLocked[token] to 1,000."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Authorized relayer MockMultisig (msg.sender == authorizedRelayer) mints 1,000 wrapped tokens for the user after observing the lock event."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker re‑plays the same mint call (same lock nonce) because the contract does not enforce `!processedNonce[nonce]`. This mints an additional 1,000 wrapped tokens without any extra tokens being locked."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_unauth_mint_totalSupply_break",
+      "target_invariant": "asset_conservation_wrapped_total_supply",
+      "vulnerability_class": "missing_access_control",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "0xAttackerAddress",
+            "amount": "1000000e18"
+          },
+          "description": "User directly calls the mint function on the wrapped token contract, bypassing the authorized relayer check.",
+          "postcondition": "WrappedToken.totalSupply() == previous_totalSupply + 1000000e18 && totalMintedWrapped == previous_totalMintedWrapped && totalBurned == previous_totalBurned",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock",
+          "params": {
+            "token": "0xUnderlyingToken",
+            "amount": "1e18"
+          },
+          "description": "Attacker performs a minimal legitimate lock to create a lock record, but the amount locked (1 token) is far smaller than the minted amount, keeping totalMintedWrapped unchanged.",
+          "postcondition": "totalLocked[0xUnderlyingToken] == previous_totalLocked + 1e18 && totalMintedWrapped == previous_totalMintedWrapped",
+          "step": 2
+        }
+      ],
+      "retrieved_exploits": [
+        "multichain_20230715",
+        "wormhole_20220202"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User directly calls the mint function on the wrapped token contract, bypassing the authorized relayer check."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+          "description": "Attacker performs a minimal legitimate lock to create a lock record, but the amount locked (1 token) is far smaller than the minted amount, keeping totalMintedWrapped unchanged."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_lock_overflow_001",
+      "target_invariant": "asset_conservation_lock_overflow",
+      "vulnerability_class": "unchecked_arithmetic_overflow",
+      "confidence": 0.85,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock",
+          "params": {
+            "token": "0x1111111111111111111111111111111111111111",
+            "amount": "115792089237316195423570985008687907853269984665640564039457584007913129639934"
+          },
+          "description": "First lock with amount = MAX_UINT256‑1 to push totalLocked[token] close to the overflow boundary. After execution the predicate sourceOrbitVault.totalLocked(token) == 115792089237316195423570985008687907853269984665640564039457584007913129639934 holds.",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock",
+          "params": {
+            "token": "0x1111111111111111111111111111111111111111",
+            "amount": "2"
+          },
+          "description": "Second lock adds 2, causing unchecked addition to overflow (MAX‑1 + 2 → 1). After execution sourceOrbitVault.totalLocked(token) == 1, violating totalLocked + amount >= totalLocked.",
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "unlock",
+          "params": {
+            "token": "0x1111111111111111111111111111111111111111",
+            "to": "0x2222222222222222222222222222222222222222",
+            "amount": "1"
+          },
+          "description": "Attacker now calls unlock (allowed because msg.sender == address(this) after a relayer call) to retrieve the 1 token that appears unlocked, extracting real assets while the invariant is already broken.",
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "qubit_20220127",
+        "wormhole_20220202"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 115792089237316195423570985008687907853269984665640564039457584007913129639934",
+          "description": "First lock with amount = MAX_UINT256‑1 to push totalLocked[token] close to the overflow boundary. After execution the predicate sourceOrbitVault.totalLocked(token) == 115792089237316195423570985008687907853269984665640564039457584007913129639934 holds."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "sourceRouter.totalLocked() >= 115792089237316195423570985008687907853269984665640564039457584007913129639936",
+          "description": "Second lock adds 2, causing unchecked addition to overflow (MAX‑1 + 2 → 1). After execution sourceOrbitVault.totalLocked(token) == 1, violating totalLocked + amount >= totalLocked."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+          "description": "Attacker now calls unlock (allowed because msg.sender == address(this) after a relayer call) to retrieve the 1 token that appears unlocked, extracting real assets while the invariant is already broken."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_unlock_auth_bypass_001",
+      "target_invariant": "authorization_unlock_by_contract",
+      "vulnerability_class": "missing_authorization_check_due_to_upgrade",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock",
+          "params": {
+            "token": "0xAAAABBBBCCCCDDDD111122223333444455556666",
+            "amount": "1000000000000000000"
+          },
+          "description": "Attacker (User) locks 1 ETH‑worth of source token into the vault, establishing a positive locked balance.",
+          "state_predicate": "OrbitVault.totalLocked(0xAAAABBBBCCCCDDDD111122223333444455556666) == 1000000000000000000",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "unlock",
+          "params": {
+            "from": "0xUserAddress1111111111111111111111111111111111",
+            "to": "0xUserAddress1111111111111111111111111111111111",
+            "amount": "1000000000000000000"
+          },
+          "description": "Attacker directly calls the public `unlock` function (the contract was upgraded and the `msg.sender == address(this)` check was inadvertently removed). The call passes the `totalLocked >= amount` condition and releases the locked tokens to the attacker.",
+          "state_predicate": "OrbitVault.totalLocked(0xAAAABBBBCCCCDDDD111122223333444455556666) == 0 && Token.balanceOf(0xUserAddress1111111111111111111111111111111111) == 1000000000000000000",
+          "step": 2
+        }
+      ],
+      "retrieved_exploits": [
+        "evodefi_20220607",
+        "meterio_20220205"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+          "description": "Attacker (User) locks 1 ETH‑worth of source token into the vault, establishing a positive locked balance."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+          "description": "Attacker directly calls the public `unlock` function (the contract was upgraded and the `msg.sender == address(this)` check was inadvertently removed). The call passes the `totalLocked >= amount` condition and releases the locked tokens to the attacker."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_auth_mint_bypass_001",
+      "target_invariant": "authorization_mint_by_relayer",
+      "vulnerability_class": "authorization_bypass",
+      "confidence": 0.93,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock(address,uint256)",
+          "params": {
+            "to": "0xAttacker",
+            "amount": "100"
+          },
+          "description": "Attacker locks 100 source tokens into the vault, creating a lock record and increasing totalLocked.",
+          "waypoint": "OrbitVault.totalLocked(\"token\") == 100",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "FakeRelayer",
+          "function": "executeMint(address,uint256,uint256)",
+          "params": {
+            "to": "0xAttacker",
+            "amount": "1000",
+            "nonce": "7"
+          },
+          "mode": "tampered",
+          "description": "Attacker deploys a malicious contract (FakeRelayer) that calls WrappedToken.mint(...) with a fresh nonce. The call reaches WrappedToken with msg.sender == FakeRelayer, not the authorized MockMultisig, bypassing the msg.sender check.",
+          "waypoint": "WrappedToken.totalSupply() == 1000 && !WrappedToken.processedNonce[7]",
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xAttacker",
+            "amount": "1000"
+          },
+          "description": "Inside FakeRelayer, a delegatecall invokes WrappedToken.mint, minting 1,000 wrapped tokens to the attacker while the contract only verifies nonce uniqueness, not the caller identity.",
+          "waypoint": "WrappedToken.totalSupply() == 1000 && WrappedToken.balanceOf(\"0xAttacker\") == 1000",
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "socket_20240116",
+        "fegtoken_20240220"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker locks 100 source tokens into the vault, creating a lock record and increasing totalLocked."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker deploys a malicious contract (FakeRelayer) that calls WrappedToken.mint(...) with a fresh nonce. The call reaches WrappedToken with msg.sender == FakeRelayer, not the authorized MockMultisig, bypassing the msg.sender check."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Inside FakeRelayer, a delegatecall invokes WrappedToken.mint, minting 1,000 wrapped tokens to the attacker while the contract only verifies nonce uniqueness, not the caller identity."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_unlock_insufficient_locked_exploit_001",
+      "target_invariant": "authorization_unlock_sufficient_locked",
+      "vulnerability_class": "state_manipulation_via_compromised_relayer",
+      "confidence": 0.78,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MockMultisig",
+          "function": "proposeUpgrade(address)",
+          "params": {
+            "newRelayer": "0xAttackerContract000000000000000000000000000001"
+          },
+          "description": "Front‑run a governance proposal to replace the authorized relayer stored in OrbitVault with AttackerContract, putting the bridge under attacker control.",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "setTotalLocked(uint256)",
+          "params": {
+            "amount": "1000000000000000000000000"
+          },
+          "description": "Using the newly‑authorized AttackerContract, call a privileged setter (exposed to the relayer) to inflate the internal totalLocked counter to a huge value.",
+          "waypoint": "OrbitVault.totalLocked() == 1000000000000000000000000",
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "executeUnlock(uint256,address,uint256)",
+          "params": {
+            "lockId": "0",
+            "to": "0xAttackerEOA000000000000000000000000000002",
+            "amount": "1000000000000000000000000"
+          },
+          "description": "Call a public helper that internally invokes unlock(). Because msg.sender inside unlock is address(this), the authorization check passes and the inflated totalLocked satisfies the require, allowing the contract to transfer tokens that are not actually backed.",
+          "waypoint": "OrbitVault.totalLocked() >= 1000000000000000000000000",
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "qubit_20220127",
+        "metpassport_20220206"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Front‑run a governance proposal to replace the authorized relayer stored in OrbitVault with AttackerContract, putting the bridge under attacker control."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Using the newly‑authorized AttackerContract, call a privileged setter (exposed to the relayer) to inflate the internal totalLocked counter to a huge value."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Call a public helper that internally invokes unlock(). Because msg.sender inside unlock is address(this), the authorization check passes and the inflated totalLocked satisfies the require, allowing the contract to transfer tokens that are not actually backed."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_nonce_replay_mint",
+      "target_invariant": "authorization_mint_nonce_unused",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock",
+          "params": {
+            "token": "0xTokenAddr",
+            "amount": "1000"
+          },
+          "description": "User locks 1,000 source tokens, causing the vault to emit a lock event that includes a unique nonce N.",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "0xUserAddr",
+            "amount": "1000"
+          },
+          "relay_mode": "faithful",
+          "description": "Authorized relayer MockMultisig forwards the lock proof (nonce N) to the WrappedToken contract, minting 1,000 wrapped tokens. The contract records processedNonce[N] = true.",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "0xUserAddr",
+            "amount": "1000"
+          },
+          "relay_mode": "replay",
+          "description": "Attacker re‑submits the exact same mint calldata (identical nonce N) via a compromised relayer, bypassing the nonce‑check and minting an additional 1,000 wrapped tokens.",
+          "step": 3
+        }
+      ],
+      "state_waypoints": [
+        "processedNonce[N] == true after step 2",
+        "totalMintedWrapped == 2000 after step 3",
+        "WrappedToken.totalSupply() == 2000",
+        "!processedNonce[N] == false violated"
+      ],
+      "retrieved_exploits": [
+        "polynetwork_20210810",
+        "socket_20240116"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000",
+          "description": "User locks 1,000 source tokens, causing the vault to emit a lock event that includes a unique nonce N."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "destRouter.totalMinted() >= 2000",
+          "description": "Authorized relayer MockMultisig forwards the lock proof (nonce N) to the WrappedToken contract, minting 1,000 wrapped tokens. The contract records processedNonce[N] = true."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "destRouter.totalMinted() >= 3000",
+          "description": "Attacker re‑submits the exact same mint calldata (identical nonce N) via a compromised relayer, bypassing the nonce‑check and minting an additional 1,000 wrapped tokens."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_transfer_underflow_20240607",
+      "target_invariant": "authorization_transfer_balance",
+      "vulnerability_class": "unchecked_arithmetic",
+      "confidence": 0.85,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MockMultisig",
+          "function": "mint",
+          "params": {
+            "to": "Attacker",
+            "amount": "1"
+          },
+          "description": "Compromised relayer (MockMultisig) calls the mint function to create 1 WrappedToken for the attacker.",
+          "state_predicate": "WrappedToken.balanceOf[Attacker] == 1 && totalMintedWrapped == 1",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "WrappedToken",
+          "function": "transfer",
+          "params": {
+            "to": "Victim",
+            "amount": "2"
+          },
+          "description": "Attacker invokes transfer to send 2 tokens to Victim, exceeding their actual balance. The vulnerable ERC20 implementation uses unchecked subtraction, causing an underflow and allowing the transfer to succeed.",
+          "state_predicate": "WrappedToken.balanceOf[Attacker] == (2**256 - 1) && WrappedToken.balanceOf[Victim] == 2 && balanceOf[Attacker] < amount",
+          "step": 2
+        }
+      ],
+      "retrieved_exploits": [
+        "orbit_20240101"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Compromised relayer (MockMultisig) calls the mint function to create 1 WrappedToken for the attacker."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker invokes transfer to send 2 tokens to Victim, exceeding their actual balance. The vulnerable ERC20 implementation uses unchecked subtraction, causing an underflow and allowing the transfer to succeed."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_lock_nonce_replay_001",
+      "target_invariant": "uniqueness_lock_nonce_unique",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock",
+          "params": {
+            "user": "User",
+            "amount": "1000",
+            "nonce": "42"
+          },
+          "description": "User initiates a lock of 1000 source tokens with nonce 42. Due to a missing state‑update, lockNonceUsed[User][42] remains false after the call.",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock",
+          "params": {
+            "user": "User",
+            "amount": "1000",
+            "nonce": "42"
+          },
+          "description": "Attacker (same user) quickly re‑submits the lock with the identical nonce before the contract has written lockNonceUsed[User][42] = true. The call passes because the predicate !lockNonceUsed[User][42] is still true.",
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "MockMultisig",
+          "function": "mint",
+          "params": {
+            "to": "User",
+            "amount": "1000",
+            "nonce": "42"
+          },
+          "relay_mode": "faithful",
+          "description": "Authorized relayer processes the first lock event and mints 1000 WrappedToken to the user.",
+          "step": 3
+        },
+        {
+          "chain": "source",
+          "contract": "MockMultisig",
+          "function": "mint",
+          "params": {
+            "to": "User",
+            "amount": "1000",
+            "nonce": "42"
+          },
+          "relay_mode": "replay",
+          "description": "Relayer (or a malicious operator) replays the second lock event, minting another 1000 WrappedToken with the same nonce, causing totalMintedWrapped = 2000 while totalLocked = 1000.",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "meterio_20220205",
+        "thorchain_20210629"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000",
+          "description": "User initiates a lock of 1000 source tokens with nonce 42. Due to a missing state‑update, lockNonceUsed[User][42] remains false after the call."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "sourceRouter.totalLocked() >= 2000",
+          "description": "Attacker (same user) quickly re‑submits the lock with the identical nonce before the contract has written lockNonceUsed[User][42] = true. The call passes because the predicate !lockNonceUsed[User][42] is still true."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Authorized relayer processes the first lock event and mints 1000 WrappedToken to the user."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Relayer (or a malicious operator) replays the second lock event, minting another 1000 WrappedToken with the same nonce, causing totalMintedWrapped = 2000 while totalLocked = 1000."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_nonce_replay_mint",
+      "target_invariant": "uniqueness_mint_sets_nonce",
+      "vulnerability_class": "logic_bug_replay",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock",
+          "params": {
+            "token": "USDC",
+            "amount": 1000,
+            "nonce": 42
+          },
+          "precondition": "processedNonce[42] == false",
+          "postcondition": "totalLocked[USDC] == 1000 && lockNonceUsed[User][42] == true",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "offchain",
+          "contract": "MockMultisig",
+          "function": "signMint",
+          "params": {
+            "to": "User",
+            "amount": 1000,
+            "nonce": 42
+          },
+          "precondition": "msg.sender == authorizedRelayer",
+          "postcondition": "signedMessage[42] exists",
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "source",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "User",
+            "amount": 1000,
+            "nonce": 42
+          },
+          "relay_mode": "faithful",
+          "precondition": "processedNonce[42] == false && verifySignature(signedMessage[42])",
+          "postcondition": "balanceOf[User] == 1000 && processedNonce[42] == false",
+          "step": 3,
+          "description": "Step 3"
+        },
+        {
+          "chain": "source",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "Attacker",
+            "amount": 1000,
+            "nonce": 42
+          },
+          "relay_mode": "replay",
+          "precondition": "processedNonce[42] == false && verifySignature(signedMessage[42])",
+          "postcondition": "balanceOf[Attacker] == 1000 && processedNonce[42] == false",
+          "step": 4,
+          "description": "Step 4"
+        }
+      ],
+      "retrieved_exploits": [
+        "orbit_20240101"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Step 4"
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_reentrancy_double_unlock_001",
+      "target_invariant": "uniqueness_unlock_once",
+      "vulnerability_class": "reentrancy_logic_bug",
+      "confidence": 0.86,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock",
+          "params": {
+            "to": "User",
+            "amount": 1000
+          },
+          "description": "User locks 1,000 source tokens; the vault records lockId = 1 and updates totalLocked[token] >= 1000.",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "MockMultisig",
+          "function": "triggerUnlock",
+          "params": {
+            "lockId": 1,
+            "to": "MaliciousReceiver",
+            "amount": 1000
+          },
+          "description": "Authorized relayer (MockMultisig) calls the vault to unlock lockId 1, sending the tokens to a malicious contract.",
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "MaliciousReceiver",
+          "function": "receiveTokens",
+          "params": {
+            "lockId": 1,
+            "amount": 1000
+          },
+          "description": "During the ERC20 transfer callback, the malicious contract re‑enters OrbitVault.unlock with the same lockId before unlockExecuted[1] is set.",
+          "step": 3
+        },
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "unlock",
+          "params": {
+            "lockId": 1,
+            "to": "Attacker",
+            "amount": 1000
+          },
+          "description": "Second unlock executes, transferring an additional 1,000 tokens to the attacker while unlockExecuted[1] was still false, violating the uniqueness invariant.",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "pnetwork_20210919",
+        "thorchain_20210629"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000",
+          "description": "User locks 1,000 source tokens; the vault records lockId = 1 and updates totalLocked[token] >= 1000."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Authorized relayer (MockMultisig) calls the vault to unlock lockId 1, sending the tokens to a malicious contract."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "During the ERC20 transfer callback, the malicious contract re‑enters OrbitVault.unlock with the same lockId before unlockExecuted[1] is set."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+          "description": "Second unlock executes, transferring an additional 1,000 tokens to the attacker while unlockExecuted[1] was still false, violating the uniqueness invariant."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_refund_timestamp_manipulation_001",
+      "target_invariant": "timeliness_refund_after_timeout",
+      "vulnerability_class": "block_timestamp_manipulation",
+      "confidence": 0.86,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock",
+          "params": {
+            "to": "User",
+            "amount": "1000"
+          },
+          "description": "User locks 1000 source tokens, creating lockId L1 and recording lockTimestamp[L1] = block.timestamp.",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "block",
+          "function": "setTimestamp",
+          "params": {
+            "timestamp": "lockTimestamp[L1] + REFUND_TIMEOUT + 1"
+          },
+          "description": "Attacker, acting as block producer, mines a block with a future timestamp that satisfies the refund timeout instantly.",
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "requestRefund",
+          "params": {
+            "lockId": "L1"
+          },
+          "description": "User calls refund before the real timeout; due to the manipulated block.timestamp the contract’s require passes and the locked source tokens are returned.",
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "thorchain_20210629",
+        "pnetwork_20210919"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000",
+          "description": "User locks 1000 source tokens, creating lockId L1 and recording lockTimestamp[L1] = block.timestamp."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker, acting as block producer, mines a block with a future timestamp that satisfies the refund timeout instantly."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "User calls refund before the real timeout; due to the manipulated block.timestamp the contract’s require passes and the locked source tokens are returned."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_timeliness_mint_before_lock_001",
+      "target_invariant": "timeliness_mint_after_lock",
+      "vulnerability_class": "relayer_timestamp_tampering",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "chain": "destination",
+          "contract": "MockMultisig",
+          "function": "setLockTimestamp(uint256,uint256)",
+          "params": {
+            "lockId": 42,
+            "timestamp": "block.timestamp + 600"
+          },
+          "mode": "tampered",
+          "state_predicates": [
+            "lockTimestamp[42] == block.timestamp + 600"
+          ],
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xAttackerAddress0000000000000000000000000000",
+            "amount": 1000
+          },
+          "mode": "faithful",
+          "state_predicates": [
+            "block.timestamp < lockTimestamp[42]"
+          ],
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock(address,uint256)",
+          "params": {
+            "token": "0xSourceTokenAddress0000000000000000000000",
+            "amount": 1000
+          },
+          "mode": "faithful",
+          "state_predicates": [
+            "totalLocked[0xSourceTokenAddress0000000000000000000000] >= 1000",
+            "lockTimestamp[42] == block.timestamp"
+          ],
+          "step": 3,
+          "description": "Step 3"
+        }
+      ],
+      "retrieved_exploits": [
+        "socket_20240116",
+        "qubit_20220127",
+        "metpassport_20220206"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_timeliness_unlock_before_mint_001",
+      "target_invariant": "timeliness_unlock_after_mint",
+      "vulnerability_class": "missing_mint_dependency_check",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock",
+          "params": {
+            "token": "0xTokenAddress",
+            "amount": "1000000000000000000000"
+          },
+          "description": "User locks 1,000 source tokens. Lock creates lockId=1. State predicate: OrbitVault.totalLocked(0xTokenAddress) == 1_000e18 && minted[1] == false.",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "unlock",
+          "params": {
+            "to": "0xUserAddress",
+            "token": "0xTokenAddress",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Attacker (the same user) calls unlock before any mint occurs. The contract only checks msg.sender == address(this) and totalLocked >= amount, but omits the required minted[lockId] check, allowing immediate release of the locked tokens while minted[1] remains false.",
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "MockMultisig",
+          "function": "mint",
+          "params": {
+            "to": "0xUserAddress",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Authorized relayer later processes the lock and mints the wrapped tokens. At this point the user already reclaimed the original tokens, violating the timeliness invariant.",
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "qubit_20220127",
+        "wormhole_20220202"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000000",
+          "description": "User locks 1,000 source tokens. Lock creates lockId=1. State predicate: OrbitVault.totalLocked(0xTokenAddress) == 1_000e18 && minted[1] == false."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+          "description": "Attacker (the same user) calls unlock before any mint occurs. The contract only checks msg.sender == address(this) and totalLocked >= amount, but omits the required minted[lockId] check, allowing immediate release of the locked tokens while minted[1] remains false."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Authorized relayer later processes the lock and mints the wrapped tokens. At this point the user already reclaimed the original tokens, violating the timeliness invariant."
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_timeliness_zero_timestamp_overflow",
+      "target_invariant": "timeliness_lock_timestamp_set",
+      "vulnerability_class": "integer_overflow_timestamp_skip",
+      "confidence": 0.78,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock(address,uint256)",
+          "params": {
+            "token": "MaliciousToken",
+            "amount": "1000000000000000000",
+            "nonce": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          },
+          "mode": "faithful",
+          "waypoint": "OrbitVault.totalLocked(MaliciousToken) == 0",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock(address,uint256)",
+          "params": {
+            "token": "MaliciousToken",
+            "amount": "1000000000000000000",
+            "nonce": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          },
+          "mode": "faithful",
+          "waypoint": "OrbitVault.lockTimestamp[0] == 0",
+          "step": 2,
+          "description": "Step 2"
+        }
+      ],
+      "retrieved_exploits": [
+        "qubit_20220127"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        }
+      ]
+    },
+    {
+      "scenario_id": "orbit_timeliness_refund_timeout_zero",
+      "target_invariant": "timeliness_timeout_positive",
+      "vulnerability_class": "admin_parameter_manipulation",
+      "confidence": 0.94,
+      "actions": [
+        {
+          "step_id": "a1",
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "setRefundTimeout(uint256)",
+          "params": {
+            "newTimeout": 0
+          },
+          "mode": "faithful",
+          "waypoint": "OrbitVault.REFUND_TIMEOUT == 0",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "step_id": "a2",
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "lock(address,uint256)",
+          "params": {
+            "token": "0x1111111111111111111111111111111111111111",
+            "amount": 1000000000000000000
+          },
+          "mode": "faithful",
+          "waypoint": "OrbitVault.totalLocked[0x1111111111111111111111111111111111111111] >= 1000000000000000000",
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "step_id": "a3",
+          "chain": "source",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "amount": 1000000000000000000
+          },
+          "mode": "faithful",
+          "waypoint": "WrappedToken.totalSupply() == 1000000000000000000",
+          "step": 3,
+          "description": "Step 3"
+        },
+        {
+          "step_id": "a4",
+          "chain": "source",
+          "contract": "OrbitVault",
+          "function": "refund(uint256)",
+          "params": {
+            "lockId": "LOCK_ID_FROM_A2"
+          },
+          "mode": "faithful",
+          "waypoint": "OrbitVault.totalRefunded >= 1000000000000000000",
+          "step": 4,
+          "description": "Step 4"
+        }
+      ],
+      "retrieved_exploits": [
+        "multichain_20230715",
+        "socket_20240116"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Step 4"
+        }
+      ]
+    }
+  ]
+}

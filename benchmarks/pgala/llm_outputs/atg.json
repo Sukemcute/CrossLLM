@@ -6,14 +6,21 @@
       "node_id": "LegacyCustodian",
       "node_type": "contract",
       "chain": "destination",
-      "address": "",
+      "address": "self",
       "functions": []
     },
     {
       "node_id": "pGALAToken",
-      "node_type": "token",
+      "node_type": "contract",
       "chain": "destination",
-      "address": "unknown",
+      "address": "pGALAAddr",
+      "functions": []
+    },
+    {
+      "node_id": "Signer",
+      "node_type": "actor",
+      "chain": "offchain",
+      "address": "signer",
       "functions": []
     },
     {
@@ -24,50 +31,50 @@
       "functions": []
     },
     {
-      "node_id": "LegacySigner",
+      "node_id": "Minter",
       "node_type": "actor",
-      "chain": "offchain",
-      "address": "",
+      "chain": "destination",
+      "address": "minter",
       "functions": []
     },
     {
-      "node_id": "Custodian",
+      "node_id": "Deployer",
       "node_type": "actor",
-      "chain": "destination",
-      "address": "unknown",
+      "chain": "offchain",
+      "address": "msg.sender in constructor",
       "functions": []
     }
   ],
   "edges": [
     {
       "edge_id": "e1",
-      "src": "LegacyCustodian",
+      "src": "pGALAToken",
       "dst": "User",
-      "label": "mint",
-      "token": "pGALAToken",
+      "label": "MINT",
+      "token": "pGALA",
       "conditions": [
-        "require(!used[nonce])",
-        "require(recovered == signer)"
+        "require(!used[nonce], \"LegacyCustodian: replay\")",
+        "require(recovered == signer, \"LegacyCustodian: bad signer\")"
       ],
       "condition_objects": [
         {
           "type": "nonce",
           "params": {
-            "expression": "require(!used[nonce])"
+            "expression": "require(!used[nonce], \"LegacyCustodian: replay\")"
           }
         },
         {
           "type": "generic",
           "params": {
-            "expression": "require(recovered == signer)"
+            "expression": "require(recovered == signer, \"LegacyCustodian: bad signer\")"
           }
         }
       ],
-      "function_signature": "mint(address,uint256)"
+      "function_signature": "mint(address,uint256,uint64,bytes)"
     },
     {
       "edge_id": "e2",
-      "src": "Custodian",
+      "src": "pGALAToken",
       "dst": "User",
       "label": "mint",
       "token": "pGALA",
@@ -78,219 +85,146 @@
   ],
   "invariants": [
     {
-      "invariant_id": "asset_conservation_total_minted_equals_locked",
+      "invariant_id": "asset_conservation_total_supply",
       "category": "asset_conservation",
-      "description": "The total amount of pGALAToken minted on the destination chain must equal the total amount of assets locked on the source chain minus protocol fees.",
-      "predicate": "mintedTotal == lockedTotal - feeTotal",
-      "solidity_assertion": "assert(mintedTotal == lockedTotal - feeTotal);",
+      "description": "The total supply of the pGALA token must only increase by the exact amount specified in a valid mint operation.",
+      "predicate": "∀ mint(to, amount, nonce, sig): successful(mint) => pGALAToken.totalSupply_post == pGALAToken.totalSupply_pre + amount",
+      "solidity_assertion": "assert(pGALA.totalSupply() == old(pGALA.totalSupply()) + amount);",
       "related_edges": [
         "e1",
         "e2"
       ]
     },
     {
-      "invariant_id": "asset_conservation_mint_e1_respects_locked_amount",
+      "invariant_id": "asset_conservation_recipient_balance",
       "category": "asset_conservation",
-      "description": "Each mint operation via edge e1 cannot create more tokens than the amount locked for the corresponding nonce.",
-      "predicate": "mintAmount_e1 <= lockedAmount[nonce]",
-      "solidity_assertion": "require(mintAmount <= lockedAmount[nonce], \"Mint exceeds locked amount\");",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "asset_conservation_mint_e2_respects_locked_amount",
-      "category": "asset_conservation",
-      "description": "Each mint operation via edge e2 (custodian mint) must be backed by an equivalent amount locked on the source chain.",
-      "predicate": "mintAmount_e2 <= lockedAmount[nonce]",
-      "solidity_assertion": "require(mintAmount <= lockedAmount[nonce], \"Custodian mint exceeds locked amount\");",
-      "related_edges": [
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "asset_conservation_fee_not_exceed_mint",
-      "category": "asset_conservation",
-      "description": "The protocol fee taken from a locked amount must never be greater than the amount minted for the user.",
-      "predicate": "feeAmount <= mintAmount",
-      "solidity_assertion": "assert(feeAmount <= mintAmount);",
+      "description": "A user's pGALA balance must increase by the exact amount specified in a mint operation addressed to them.",
+      "predicate": "∀ mint(to, amount, nonce, sig): successful(mint) => pGALAToken.balanceOf(to)_post == pGALAToken.balanceOf(to)_pre + amount",
+      "solidity_assertion": "assert(pGALA.balanceOf(to) == old(pGALA.balanceOf(to)) + amount);",
       "related_edges": [
         "e1",
         "e2"
       ]
     },
     {
-      "invariant_id": "authorization_mint_e1_requires_valid_signature",
-      "category": "authorization",
-      "description": "Mint via edge e1 is only allowed when the recovered signer matches the registered LegacySigner.",
-      "predicate": "recovered == legacySigner",
-      "solidity_assertion": "require(recovered == legacySigner, \"Invalid signer for mint\");",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "authorization_mint_e1_requires_unused_nonce",
-      "category": "authorization",
-      "description": "Mint via edge e1 can only be executed if the nonce has not been used before.",
-      "predicate": "!used[nonce]",
-      "solidity_assertion": "require(!used[nonce], \"Nonce already used\");",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "authorization_mint_e2_requires_custodian_role",
-      "category": "authorization",
-      "description": "Only an address with the CUSTODIAN_ROLE can call the mint function on edge e2.",
-      "predicate": "hasRole(CUSTODIAN_ROLE, msg.sender)",
-      "solidity_assertion": "require(hasRole(CUSTODIAN_ROLE, msg.sender), \"Caller is not custodian\");",
-      "related_edges": [
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "authorization_mint_e2_requires_positive_amount",
-      "category": "authorization",
-      "description": "Mint via edge e2 must specify a strictly positive amount.",
-      "predicate": "mintAmount > 0",
-      "solidity_assertion": "require(mintAmount > 0, \"Mint amount must be > 0\");",
-      "related_edges": [
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_nonce_single_use",
-      "category": "uniqueness",
-      "description": "Each nonce can be marked used at most once across all mint operations.",
-      "predicate": "used[nonce] == true => used[nonce] was set exactly once",
-      "solidity_assertion": "assert(used[nonce] == true && usageCount[nonce] == 1);",
-      "related_edges": [
-        "e1",
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_message_hash_single_consumption",
-      "category": "uniqueness",
-      "description": "A message hash derived from (nonce, amount, recipient) can be consumed by at most one mint call.",
-      "predicate": "consumed[msgHash] <= 1",
-      "solidity_assertion": "require(consumed[msgHash] == 0, \"Message already consumed\");",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_replay_protection_e1",
-      "category": "uniqueness",
-      "description": "Edge e1 must reject any transaction where the same (nonce, signature) pair has been processed before.",
-      "predicate": "!processed[nonce][signature]",
-      "solidity_assertion": "require(!processed[nonce][signature], \"Replay detected\");",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_e2_custodian_mint_once_per_nonce",
-      "category": "uniqueness",
-      "description": "Custodian mint (edge e2) for a given nonce can be performed only once.",
-      "predicate": "!custodianMinted[nonce]",
-      "solidity_assertion": "require(!custodianMinted[nonce], \"Custodian already minted for nonce\");",
-      "related_edges": [
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "timeliness_refund_allowed_after_timeout",
-      "category": "timeliness",
-      "description": "If the lock timestamp plus the protocol timeout has passed, the original locker may claim a refund.",
-      "predicate": "block.timestamp >= lockTimestamp[nonce] + TIMEOUT",
-      "solidity_assertion": "require(block.timestamp >= lockTimestamp[nonce] + TIMEOUT, \"Timeout not reached\");",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "timeliness_refund_clears_used_nonce",
-      "category": "timeliness",
-      "description": "When a refund is processed after timeout, the used flag for the nonce must be cleared to allow future reuse.",
-      "predicate": "refundProcessed => used[nonce] == false",
-      "solidity_assertion": "if (refundProcessed) { assert(!used[nonce]); }",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "timeliness_mint_disallowed_past_timeout",
-      "category": "timeliness",
-      "description": "Mint via edge e1 must be rejected if the current time exceeds the lock timestamp plus timeout.",
-      "predicate": "block.timestamp < lockTimestamp[nonce] + TIMEOUT",
-      "solidity_assertion": "require(block.timestamp < lockTimestamp[nonce] + TIMEOUT, \"Mint after timeout\");",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "timeliness_lock_timestamp_immutable",
-      "category": "timeliness",
-      "description": "The lock timestamp recorded for a nonce cannot be altered after initial storage.",
-      "predicate": "lockTimestamp[nonce] == storedLockTimestamp[nonce]",
-      "solidity_assertion": "assert(lockTimestamp[nonce] == storedLockTimestamp[nonce]);",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "timeliness_fee_accrual_before_timeout",
-      "category": "timeliness",
-      "description": "Protocol fees are only deducted if the mint occurs before the timeout period expires.",
-      "predicate": "block.timestamp < lockTimestamp[nonce] + TIMEOUT => feeCollected == true",
-      "solidity_assertion": "if (block.timestamp < lockTimestamp[nonce] + TIMEOUT) { assert(feeCollected); }",
-      "related_edges": [
-        "e1",
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "authorization_only_legacy_signer_can_sign",
-      "category": "authorization",
-      "description": "The only off‑chain actor allowed to produce valid signatures for edge e1 is the registered LegacySigner.",
-      "predicate": "signer == address(LegacySigner)",
-      "solidity_assertion": "require(signer == address(LegacySigner), \"Unauthorized signer\");",
-      "related_edges": [
-        "e1"
-      ]
-    },
-    {
-      "invariant_id": "asset_conservation_no_negative_balances",
+      "invariant_id": "asset_conservation_custodian_zero_balance",
       "category": "asset_conservation",
-      "description": "Balances of pGALAToken for any address must never become negative.",
-      "predicate": "balanceOf[addr] >= 0",
-      "solidity_assertion": "assert(balanceOf[addr] >= 0);",
-      "related_edges": [
-        "e1",
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "uniqueness_e1_mint_event_emitted_once",
-      "category": "uniqueness",
-      "description": "For each processed nonce on edge e1 exactly one Mint event must be emitted.",
-      "predicate": "mintEventCount[nonce] == 1",
-      "solidity_assertion": "assert(mintEventCount[nonce] == 1);",
+      "description": "The LegacyCustodian contract must never hold a balance of pGALA tokens. It is a logic contract, not a vault.",
+      "predicate": "∀ t: pGALAToken.balanceOf(LegacyCustodian) == 0",
+      "solidity_assertion": "assert(pGALA.balanceOf(address(this)) == 0);",
       "related_edges": [
         "e1"
       ]
     },
     {
-      "invariant_id": "timeliness_custodian_refund_not_allowed",
-      "category": "timeliness",
-      "description": "The custodian (edge e2) cannot issue a refund after the timeout; only the original locker may.",
-      "predicate": "msg.sender != custodian => !refundAllowedByCustodian",
-      "solidity_assertion": "require(msg.sender != custodian || !refundAllowedByCustodian, \"Custodian cannot refund\");",
+      "invariant_id": "asset_conservation_non_zero_mint",
+      "category": "asset_conservation",
+      "description": "A mint operation must be for a non-zero amount of tokens to prevent wasted gas and state bloat.",
+      "predicate": "∀ mint(to, amount, nonce, sig): amount > 0",
+      "solidity_assertion": "require(amount > 0, \"LegacyCustodian: amount is zero\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "asset_conservation_global_supply_cap",
+      "category": "asset_conservation",
+      "description": "The total supply of pGALA on the destination chain must never exceed the total amount of GALA locked on the source chain. This is a system-level invariant.",
+      "predicate": "pGALAToken.totalSupply() <= SourceChain.lockedGALA()",
+      "solidity_assertion": "// Off-chain assertion: assert(pGALA.totalSupply() <= getSourceChainLockedBalance());",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "authorization_valid_signature",
+      "category": "authorization",
+      "description": "A mint operation can only be executed if it is accompanied by a valid signature from the trusted off-chain signer.",
+      "predicate": "∀ mint(to, amount, nonce, sig): ecrecover(hash(to, amount, nonce), sig) == signer",
+      "solidity_assertion": "require(recovered == signer, \"LegacyCustodian: bad signer\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "authorization_custodian_is_minter",
+      "category": "authorization",
+      "description": "Only the LegacyCustodian contract is authorized to call the mint function on the pGALAToken contract.",
+      "predicate": "∀ pGALAToken.mint(to, amount): msg.sender == address(LegacyCustodian)",
+      "solidity_assertion": "// In pGALAToken.sol: \nrequire(msg.sender == custodianAddress, \"pGALA: caller is not the custodian\");",
       "related_edges": [
         "e2"
       ]
+    },
+    {
+      "invariant_id": "authorization_signer_immutability",
+      "category": "authorization",
+      "description": "The address of the trusted signer should be set at deployment and must not be changed, or changes must be strictly controlled.",
+      "predicate": "signer_address == constant",
+      "solidity_assertion": "// Contract state check: The 'signer' state variable should be declared 'immutable' or 'constant'.",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "authorization_signer_change_restricted",
+      "category": "authorization",
+      "description": "If the signer address can be changed, the function to do so must be restricted to a highly privileged role like an owner.",
+      "predicate": "∀ setSigner(newSigner): msg.sender == owner",
+      "solidity_assertion": "require(msg.sender == owner(), \"Ownable: caller is not the owner\");",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "authorization_signer_not_zero",
+      "category": "authorization",
+      "description": "The trusted signer address must be initialized to a non-zero address during contract deployment.",
+      "predicate": "signer != address(0)",
+      "solidity_assertion": "require(_signer != address(0), \"LegacyCustodian: signer is zero address\");",
+      "related_edges": []
+    },
+    {
+      "invariant_id": "uniqueness_nonce_replay_protection",
+      "category": "uniqueness",
+      "description": "A given nonce can only be used once to prevent the same mint message from being replayed.",
+      "predicate": "∀ mint(to, amount, nonce, sig): used[nonce]_pre == false",
+      "solidity_assertion": "require(!used[nonce], \"LegacyCustodian: replay\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_nonce_consumption",
+      "category": "uniqueness",
+      "description": "After a successful mint operation, the corresponding nonce must be marked as used to prevent future replays.",
+      "predicate": "∀ mint(to, amount, nonce, sig): successful(mint) => used[nonce]_post == true",
+      "solidity_assertion": "used[nonce] = true; \nassert(used[nonce]);",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_mint_to_non_zero_address",
+      "category": "uniqueness",
+      "description": "Minted tokens must be sent to a non-zero address to prevent accidental burning of assets.",
+      "predicate": "∀ mint(to, amount, nonce, sig): to != address(0)",
+      "solidity_assertion": "require(to != address(0), \"LegacyCustodian: mint to the zero address\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_mint_deadline",
+      "category": "timeliness",
+      "description": "A mint message must be processed before a specified expiry time to be valid. This is a hypothetical invariant based on standard bridge design.",
+      "predicate": "block.timestamp < signed_message.expiry",
+      "solidity_assertion": "// Assuming expiry is part of the signed message:\nrequire(block.timestamp < expiry, \"LegacyCustodian: message expired\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_refund_after_timeout",
+      "category": "timeliness",
+      "description": "A user who locked assets on the source chain must be able to claim a refund after a timeout period if the mint has not occurred. This is a hypothetical invariant for the source chain contract.",
+      "predicate": "block.timestamp > lock.timestamp + TIMEOUT => can_refund(lock_id)",
+      "solidity_assertion": "// In source chain contract:\nrequire(block.timestamp > lock.timestamp + TIMEOUT_PERIOD, \"Timeout not expired\");",
+      "related_edges": []
     }
   ]
 }

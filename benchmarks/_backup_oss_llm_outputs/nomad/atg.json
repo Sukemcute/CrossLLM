@@ -1,0 +1,270 @@
+{
+  "bridge_name": "nomad",
+  "version": "1.0",
+  "nodes": [
+    {
+      "node_id": "BridgeRouter",
+      "node_type": "router",
+      "chain": "destination",
+      "address": "",
+      "functions": []
+    },
+    {
+      "node_id": "Replica",
+      "node_type": "relay",
+      "chain": "destination",
+      "address": "",
+      "functions": []
+    },
+    {
+      "node_id": "MockToken",
+      "node_type": "token",
+      "chain": "destination",
+      "address": "",
+      "functions": []
+    },
+    {
+      "node_id": "User",
+      "node_type": "actor",
+      "chain": "destination",
+      "address": "",
+      "functions": []
+    },
+    {
+      "node_id": "NomadMessage",
+      "node_type": "library",
+      "chain": "offchain",
+      "address": "",
+      "functions": []
+    },
+    {
+      "node_id": "ZeroAddress",
+      "node_type": "address",
+      "chain": "source",
+      "address": "0x0000000000000000000000000000000000000000",
+      "functions": []
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "e1",
+      "src": "BridgeRouter",
+      "dst": "User",
+      "label": "mint",
+      "token": "MockToken",
+      "conditions": [
+        "require(!consumedMessage[msgHash], \"already consumed\")",
+        "require(ok, \"replica process failed\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "hashlock",
+          "params": {
+            "expression": "require(!consumedMessage[msgHash], \"already consumed\")"
+          }
+        },
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(ok, \"replica process failed\")"
+          }
+        }
+      ],
+      "function_signature": "mint(address,uint256)"
+    },
+    {
+      "edge_id": "e2",
+      "src": "ZeroAddress",
+      "dst": "User",
+      "label": "mint",
+      "token": "MockToken",
+      "conditions": [],
+      "condition_objects": [],
+      "function_signature": "mint(address,uint256)"
+    }
+  ],
+  "invariants": [
+    {
+      "invariant_id": "asset_conservation_total_balance",
+      "category": "asset_conservation",
+      "description": "The total amount of tokens locked on the source chain must equal the total amount minted on the destination chain minus accumulated bridge fees.",
+      "predicate": "totalLockedSource == totalMintedDest - totalFeesCollected",
+      "solidity_assertion": "require(totalLockedSource == totalMintedDest - totalFeesCollected, \"Asset conservation violated: locked != minted - fees\");",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "asset_conservation_token_balance",
+      "category": "asset_conservation",
+      "description": "The MockToken balance held by the BridgeRouter on the destination chain must match the sum of all successfully processed mint messages.",
+      "predicate": "MockToken.balanceOf(address(BridgeRouter)) == mintedAmount",
+      "solidity_assertion": "require(MockToken.balanceOf(address(BridgeRouter)) == mintedAmount, \"BridgeRouter token balance mismatch\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "asset_conservation_no_negative_mint",
+      "category": "asset_conservation",
+      "description": "The total minted amount can never be less than the total fees collected.",
+      "predicate": "totalMintedDest >= totalFeesCollected",
+      "solidity_assertion": "require(totalMintedDest >= totalFeesCollected, \"Minted amount less than fees\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "asset_conservation_refund_balance",
+      "category": "asset_conservation",
+      "description": "When a lock expires without a valid relay, the locked tokens must be returned to the original depositor, preserving overall token supply.",
+      "predicate": "lockedAmount[depositId] == 0 || MockToken.balanceOf(originalDepositor) >= refundedAmount[depositId]",
+      "solidity_assertion": "require(lockedAmount[depositId] == 0 || MockToken.balanceOf(originalDepositor) >= refundedAmount[depositId], \"Refund balance invariant violated\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "asset_conservation_zero_address_mint",
+      "category": "asset_conservation",
+      "description": "Minting from the ZeroAddress edge must only affect fee accounting and never increase user balances.",
+      "predicate": "msg.sender == address(ZeroAddress) ? feeMintedOnly : true",
+      "solidity_assertion": "if (msg.sender == address(ZeroAddress)) { require(isFeeMint(msgHash), \"ZeroAddress mint must be fee only\"); }",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "authorization_replica_caller",
+      "category": "authorization",
+      "description": "Only the verified Replica contract may invoke the mint function on BridgeRouter.",
+      "predicate": "msg.sender == address(Replica)",
+      "solidity_assertion": "require(msg.sender == address(Replica), \"Only Replica can call mint\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "authorization_replica_process_success",
+      "category": "authorization",
+      "description": "Minting must only proceed if the replica processing flag `ok` is true.",
+      "predicate": "ok == true",
+      "solidity_assertion": "require(ok, \"Replica process failed\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "authorization_message_not_consumed",
+      "category": "authorization",
+      "description": "A message hash must not have been consumed before minting.",
+      "predicate": "!consumedMessage[msgHash]",
+      "solidity_assertion": "require(!consumedMessage[msgHash], \"Message already consumed\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "authorization_valid_signature",
+      "category": "authorization",
+      "description": "The message must carry a valid bridge signature before being accepted for minting.",
+      "predicate": "verifiedSignature[msgHash] == true",
+      "solidity_assertion": "require(verifiedSignature[msgHash], \"Invalid bridge signature\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "authorization_lock_before_mint",
+      "category": "authorization",
+      "description": "A mint on the destination chain is only allowed if a corresponding lock event exists on the source chain.",
+      "predicate": "lockExists[originTxHash] == true",
+      "solidity_assertion": "require(lockExists[originTxHash], \"No corresponding lock found\");",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_nonce_processed_once",
+      "category": "uniqueness",
+      "description": "Each nonce used in a cross‑chain message must be processed at most once.",
+      "predicate": "!processedNonce[nonce]",
+      "solidity_assertion": "require(!processedNonce[nonce], \"Nonce already processed\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_no_duplicate_relay",
+      "category": "uniqueness",
+      "description": "The replica must not relay the same message more than once.",
+      "predicate": "relayCount[msgHash] == 1",
+      "solidity_assertion": "require(relayCount[msgHash] == 1, \"Duplicate relay detected\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_hash_consistency",
+      "category": "uniqueness",
+      "description": "The stored message hash must equal the hash of the serialized payload.",
+      "predicate": "msgHash == keccak256(abi.encodePacked(payload))",
+      "solidity_assertion": "require(msgHash == keccak256(abi.encodePacked(payload)), \"Message hash mismatch\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_message_before_timeout",
+      "category": "timeliness",
+      "description": "A message must be processed before its expiration timeout.",
+      "predicate": "block.timestamp <= messageTimestamp[msgHash] + MESSAGE_TIMEOUT",
+      "solidity_assertion": "require(block.timestamp <= messageTimestamp[msgHash] + MESSAGE_TIMEOUT, \"Message processing timeout exceeded\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_refund_after_timeout",
+      "category": "timeliness",
+      "description": "Locked assets become refundable only after the lock timeout has elapsed.",
+      "predicate": "block.timestamp >= lockTimestamp[depositId] + REFUND_TIMEOUT",
+      "solidity_assertion": "require(block.timestamp >= lockTimestamp[depositId] + REFUND_TIMEOUT, \"Refund not yet available\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_refund_not_previously_claimed",
+      "category": "timeliness",
+      "description": "A refund can be claimed only once per deposit.",
+      "predicate": "!refundClaimed[depositId]",
+      "solidity_assertion": "require(!refundClaimed[depositId], \"Refund already claimed\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_stale_message_cleanup",
+      "category": "timeliness",
+      "description": "After a message expires, it must be marked as consumed to prevent later replay.",
+      "predicate": "block.timestamp > messageTimestamp[msgHash] + MESSAGE_TIMEOUT ? consumedMessage[msgHash] == true : true",
+      "solidity_assertion": "if (block.timestamp > messageTimestamp[msgHash] + MESSAGE_TIMEOUT) { require(consumedMessage[msgHash], \"Expired message not marked consumed\"); }",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_fee_distribution_before_timeout",
+      "category": "timeliness",
+      "description": "Bridge fees must be distributed to the fee collector before the message timeout expires.",
+      "predicate": "feeDistributed[msgHash] == true || block.timestamp > messageTimestamp[msgHash] + MESSAGE_TIMEOUT",
+      "solidity_assertion": "require(feeDistributed[msgHash] || block.timestamp > messageTimestamp[msgHash] + MESSAGE_TIMEOUT, \"Fee not distributed before timeout\");",
+      "related_edges": [
+        "e1"
+      ]
+    }
+  ]
+}

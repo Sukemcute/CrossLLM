@@ -1,0 +1,384 @@
+{
+  "bridge_name": "harmony",
+  "version": "1.0",
+  "nodes": [
+    {
+      "node_id": "EthBucket",
+      "node_type": "contract",
+      "chain": "source",
+      "address": "address(this)",
+      "functions": []
+    },
+    {
+      "node_id": "Manager",
+      "node_type": "contract",
+      "chain": "source",
+      "address": "manager",
+      "functions": []
+    },
+    {
+      "node_id": "User",
+      "node_type": "eoa",
+      "chain": "source",
+      "address": "from / recipient",
+      "functions": []
+    },
+    {
+      "node_id": "WrappedToken",
+      "node_type": "contract",
+      "chain": "source",
+      "address": "token",
+      "functions": []
+    },
+    {
+      "node_id": "HorizonEthManager",
+      "node_type": "contract",
+      "chain": "source",
+      "address": "self",
+      "functions": []
+    },
+    {
+      "node_id": "Signers",
+      "node_type": "actor",
+      "chain": "offchain",
+      "address": "signers_",
+      "functions": []
+    },
+    {
+      "node_id": "ERC20",
+      "node_type": "contract",
+      "chain": "source",
+      "address": "token",
+      "functions": []
+    },
+    {
+      "node_id": "Minter",
+      "node_type": "actor",
+      "chain": "source",
+      "address": "unknown",
+      "functions": []
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "e1",
+      "src": "User",
+      "dst": "EthBucket",
+      "label": "lock",
+      "token": "WrappedToken",
+      "conditions": [
+        "require(msg.sender == manager, \"EthBucket: only manager\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(msg.sender == manager, \"EthBucket: only manager\")"
+          }
+        }
+      ],
+      "function_signature": "deposit(address,address,uint256)"
+    },
+    {
+      "edge_id": "e2",
+      "src": "EthBucket",
+      "dst": "User",
+      "label": "unlock",
+      "token": "WrappedToken",
+      "conditions": [
+        "require(msg.sender == manager, \"EthBucket: only manager\")",
+        "require(totalLocked[token] >= amount, \"EthBucket: overdraw\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(msg.sender == manager, \"EthBucket: only manager\")"
+          }
+        },
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(totalLocked[token] >= amount, \"EthBucket: overdraw\")"
+          }
+        }
+      ],
+      "function_signature": "release(address,address,uint256)"
+    },
+    {
+      "edge_id": "e3",
+      "src": "User",
+      "dst": "EthBucket",
+      "label": "deposit",
+      "token": "token",
+      "conditions": [],
+      "condition_objects": [],
+      "function_signature": "lock(address,uint256)"
+    },
+    {
+      "edge_id": "e4",
+      "src": "EthBucket",
+      "dst": "User",
+      "label": "release",
+      "token": "token",
+      "conditions": [
+        "require(msg.sender == address(this), \"Horizon: only via multisig\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(msg.sender == address(this), \"Horizon: only via multisig\")"
+          }
+        }
+      ],
+      "function_signature": "unlock(address,address,uint256)"
+    },
+    {
+      "edge_id": "e5",
+      "src": "WrappedToken",
+      "dst": "User",
+      "label": "mint",
+      "token": "WrappedToken",
+      "conditions": [],
+      "condition_objects": [],
+      "function_signature": "mint(address,uint256)"
+    },
+    {
+      "edge_id": "e6",
+      "src": "User",
+      "dst": "User",
+      "label": "transfer",
+      "token": "WrappedToken",
+      "conditions": [
+        "require(balanceOf[msg.sender] >= amount, \"WrappedToken: balance\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(balanceOf[msg.sender] >= amount, \"WrappedToken: balance\")"
+          }
+        }
+      ],
+      "function_signature": "transfer(address,uint256)"
+    },
+    {
+      "edge_id": "e7",
+      "src": "User",
+      "dst": "User",
+      "label": "transfer_from",
+      "token": "WrappedToken",
+      "conditions": [
+        "require(allowance[from][msg.sender] >= amount, \"WrappedToken: allowance\")",
+        "require(balanceOf[from] >= amount, \"WrappedToken: balance\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(allowance[from][msg.sender] >= amount, \"WrappedToken: allowance\")"
+          }
+        },
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(balanceOf[from] >= amount, \"WrappedToken: balance\")"
+          }
+        }
+      ],
+      "function_signature": "transferFrom(address,address,uint256)"
+    }
+  ],
+  "invariants": [
+    {
+      "invariant_id": "total_locked_equals_total_supply",
+      "category": "asset_conservation",
+      "description": "The total amount of a native token locked in the source chain vault must equal the total supply of its corresponding wrapped token on the destination chain, assuming no in-flight transfers.",
+      "predicate": "EthBucket.totalLocked[token] == WrappedToken.totalSupply()",
+      "solidity_assertion": "assert(EthBucket.totalLocked(token) == IWrappedToken(wrappedTokenAddress).totalSupply());",
+      "related_edges": [
+        "e2",
+        "e3",
+        "e5"
+      ]
+    },
+    {
+      "invariant_id": "vault_cannot_be_overdrawn",
+      "category": "asset_conservation",
+      "description": "The vault contract's actual token balance must always be greater than or equal to its internally tracked 'totalLocked' amount.",
+      "predicate": "ERC20(token).balanceOf(EthBucket.address) >= EthBucket.totalLocked[token]",
+      "solidity_assertion": "require(IERC20(token).balanceOf(address(this)) >= totalLocked[token], \"FATAL: Inconsistent locked balance\");",
+      "related_edges": [
+        "e2",
+        "e3",
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "unlock_does_not_exceed_locked_amount",
+      "category": "asset_conservation",
+      "description": "An unlock or release operation cannot withdraw more tokens than are tracked as locked in the vault.",
+      "predicate": "amount <= EthBucket.totalLocked[token]",
+      "solidity_assertion": "require(totalLocked[token] >= amount, \"EthBucket: overdraw\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "mint_increases_total_supply",
+      "category": "asset_conservation",
+      "description": "A mint operation must increase the total supply of the wrapped token by exactly the minted amount.",
+      "predicate": "totalSupply_after == totalSupply_before + amount",
+      "solidity_assertion": "uint256 _ts = totalSupply(); mint(recipient, amount); assert(totalSupply() == _ts + amount);",
+      "related_edges": [
+        "e5"
+      ]
+    },
+    {
+      "invariant_id": "wrapped_token_transfers_conserve_supply",
+      "category": "asset_conservation",
+      "description": "The total supply of the wrapped token must remain unchanged after any 'transfer' or 'transferFrom' operation.",
+      "predicate": "totalSupply_after == totalSupply_before",
+      "solidity_assertion": "uint256 _ts = totalSupply(); transfer(recipient, amount); assert(totalSupply() == _ts);",
+      "related_edges": [
+        "e6",
+        "e7"
+      ]
+    },
+    {
+      "invariant_id": "manager_only_unlock",
+      "category": "authorization",
+      "description": "Only the designated manager contract is authorized to initiate a standard asset release from the EthBucket vault.",
+      "predicate": "caller(EthBucket.release) == EthBucket.manager",
+      "solidity_assertion": "require(msg.sender == manager, \"EthBucket: only manager\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "mint_requires_relayer_authorization",
+      "category": "authorization",
+      "description": "Minting wrapped tokens requires a valid message signed by a quorum of trusted signers, proving a corresponding lock event occurred.",
+      "predicate": "verify_multisig(message, signatures) == true",
+      "solidity_assertion": "require(verifySignatures(messageHash, signatures), \"Invalid signatures\");",
+      "related_edges": [
+        "e5"
+      ]
+    },
+    {
+      "invariant_id": "unlock_requires_relayer_authorization",
+      "category": "authorization",
+      "description": "Releasing locked assets requires a valid message (from a burn event) signed by a quorum of trusted signers and executed via the Manager contract.",
+      "predicate": "caller(EthBucket.release) == Manager && verify_multisig(message, signatures) == true",
+      "solidity_assertion": "require(verifySignatures(burnTxHash, signatures), \"Invalid burn proof\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "refund_unlock_is_internal_call",
+      "category": "authorization",
+      "description": "The timed-out unlock function can only be called internally as the final step of a multi-signature execution, preventing direct external calls.",
+      "predicate": "caller(EthBucket.unlock) == EthBucket.address",
+      "solidity_assertion": "require(msg.sender == address(this), \"Horizon: only via multisig\");",
+      "related_edges": [
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "manager_only_deposit",
+      "category": "authorization",
+      "description": "The 'deposit' function on EthBucket, which is a form of lock, can only be called by the authorized Manager contract.",
+      "predicate": "caller(EthBucket.deposit) == EthBucket.manager",
+      "solidity_assertion": "require(msg.sender == manager, \"EthBucket: only manager\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "any_user_can_initiate_lock",
+      "category": "authorization",
+      "description": "Any user can initiate a lock by calling the public 'lock' function, as it has no authorization checks.",
+      "predicate": "is_public(EthBucket.lock)",
+      "solidity_assertion": "require(true, \"Function is public and has no auth checks\");",
+      "related_edges": [
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "mint_message_consumed_once",
+      "category": "uniqueness",
+      "description": "A message authorizing a mint, identified by a unique nonce from the source chain lock event, can only be processed once to prevent replay attacks.",
+      "predicate": "!Minter.usedNonces[nonce]",
+      "solidity_assertion": "require(!usedNonces[nonce], \"Mint message already processed\");",
+      "related_edges": [
+        "e3",
+        "e5"
+      ]
+    },
+    {
+      "invariant_id": "unlock_message_consumed_once",
+      "category": "uniqueness",
+      "description": "A message authorizing an unlock, identified by a unique nonce from the destination chain burn event, can only be processed once.",
+      "predicate": "!Manager.usedNonces[nonce]",
+      "solidity_assertion": "require(!usedNonces[nonce], \"Unlock message already processed\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "refund_request_consumed_once",
+      "category": "uniqueness",
+      "description": "A request to refund a timed-out lock, identified by its original lock nonce, can only be successfully executed once.",
+      "predicate": "!EthBucket.refundedLocks[lockNonce]",
+      "solidity_assertion": "require(!refundedLocks[lockNonce], \"Lock has already been refunded\");",
+      "related_edges": [
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "lock_event_is_unique",
+      "category": "uniqueness",
+      "description": "Every successful lock operation must generate a unique identifier or nonce that has not been used before, serving as the basis for cross-chain message uniqueness.",
+      "predicate": "emitted_lock_id_is_new",
+      "solidity_assertion": "uint256 lockNonce = nextNonce++; emit Locked(msg.sender, amount, lockNonce);",
+      "related_edges": [
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "refund_only_after_timeout",
+      "category": "timeliness",
+      "description": "A user can only claim a refund for a locked asset if the cross-chain minting action has not been completed within a predefined timeout period.",
+      "predicate": "block.timestamp > lockTimestamps[lockNonce] + TIMEOUT_PERIOD",
+      "solidity_assertion": "require(block.timestamp > lockTimestamps[lockNonce] + TIMEOUT, \"Timeout period has not passed\");",
+      "related_edges": [
+        "e3",
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "no_refund_after_mint_confirmed",
+      "category": "timeliness",
+      "description": "A refund for a lock is impossible if the bridge has already confirmed that the corresponding mint on the destination chain was successful.",
+      "predicate": "!isMinted[lockNonce]",
+      "solidity_assertion": "require(!isMinted(lockNonce), \"Cannot refund: assets were minted\");",
+      "related_edges": [
+        "e4",
+        "e5"
+      ]
+    },
+    {
+      "invariant_id": "relayer_action_window",
+      "category": "timeliness",
+      "description": "The signed message from the relayers to mint tokens must be submitted to the destination chain before the original lock transaction times out.",
+      "predicate": "submission_timestamp < lock_timestamp + TIMEOUT_PERIOD",
+      "solidity_assertion": "require(block.timestamp < getLockTimestamp(lockNonce) + TIMEOUT, \"Original lock has expired\");",
+      "related_edges": [
+        "e3",
+        "e5"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1170 @@
+{
+  "bridge_name": "fegtoken",
+  "scenarios": [
+    {
+      "scenario_id": "feg_unauth_mint_via_swap_zero_addr_from",
+      "target_invariant": "auth_swap_caller_is_migrator",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.95,
+      "description": "An attacker bypasses the migrator authorization check in the `swapToSwap` function by providing the zero address as the `from` parameter. This logic flaw skips the `msg.sender == migrator` check and instead routes execution to a code path that mints new FEG tokens directly to an attacker-controlled address, leading to infinite inflation.",
+      "actions": [
+        {
+          "action_id": "exploit_mint",
+          "action_type": "call",
+          "chain": "source",
+          "caller": "attacker_address",
+          "contract": "FEGSwap",
+          "function": "swapToSwap(address,address,address,uint256)",
+          "value": "0",
+          "parameters": {
+            "from": "0x0000000000000000000000000000000000000000",
+            "to": "attacker_address",
+            "token": "FEGTokenContract",
+            "amount": "1000000000000000000000000000"
+          },
+          "description": "Attacker calls `swapToSwap` with `from` as the zero address. This specific input bypasses the `require(msg.sender == feg.migrator())` check and triggers an internal `mint` operation, creating a massive number of new tokens for the attacker.",
+          "step": 1,
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker calls `swapToSwap` with `from` as the zero address. This specific input bypasses the `require(msg.sender == feg.migrator())` check and triggers an internal `mint` operation, creating a massive number of new tokens for the attacker."
+        }
+      ],
+      "retrieved_exploits": [
+        "chainswap_20210711"
+      ]
+    },
+    {
+      "scenario_id": "feg_migrator_zero_set",
+      "target_invariant": "auth_migrator_address_is_set",
+      "vulnerability_class": "key_compromise",
+      "confidence": 1.0,
+      "retrieved_exploits": [
+        "ronin_20220323",
+        "evodefi_20220607"
+      ],
+      "actions": [
+        {
+          "chain": "source",
+          "actor": "Attacker",
+          "contract": "FEGSwap",
+          "function": "setMigrator(address)",
+          "parameters": {
+            "_migrator": "0x0000000000000000000000000000000000000000"
+          },
+          "description": "Attacker, having compromised the contract owner's private key, calls a privileged function (e.g., setMigrator, assumed to exist for configuration) to set the migrator address to the zero address.",
+          "step": 1,
+          "params": {}
+        },
+        {
+          "waypoint": {
+            "predicate": "FEGSwap.migrator() == 0x0",
+            "description": "The migrator address in the FEGSwap contract is now the zero address, violating the invariant."
+          },
+          "step": 2,
+          "chain": "destination",
+          "params": {},
+          "description": "Step 2"
+        },
+        {
+          "chain": "source",
+          "actor": "User",
+          "contract": "FEGSwap",
+          "function": "swapToSwap(address,address,address,uint256)",
+          "parameters": {
+            "tokenA": "AssetToken.address",
+            "tokenB": "0xDEADBEEF00000000000000000000000000000000",
+            "to": "Recipient.address",
+            "amount": "1000000000000000000000"
+          },
+          "description": "A legitimate user's attempt to call swapToSwap now fails and reverts, as the required migrator check `require(msg.sender == 0x0)` is impossible to satisfy. This permanently locks the migration functionality, freezing any funds that rely on it.",
+          "step": 3,
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker, having compromised the contract owner's private key, calls a privileged function (e.g., setMigrator, assumed to exist for configuration) to set the migrator address to the zero address."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "A legitimate user's attempt to call swapToSwap now fails and reverts, as the required migrator check `require(msg.sender == 0x0)` is impossible to satisfy. This permanently locks the migration functionality, freezing any funds that rely on it."
+        }
+      ]
+    },
+    {
+      "scenario_id": "feg_migrator_mint_bypass_01",
+      "target_invariant": "auth_mint_is_restricted",
+      "vulnerability_class": "broken_access_control",
+      "confidence": 0.95,
+      "description": "This scenario replicates the historical FEG token exploit. An attacker leverages a misconfiguration in the `FEGSwap` contract where the `migrator` address is not set. This allows anyone to call the `swapToSwap` function. By crafting the call parameters to use the `FEGSwap` contract itself as the `from` address, the attacker triggers a special, non-standard implementation of `transferFrom` within the `FEGToken` contract. Instead of transferring tokens, this specific path leads to the minting of new tokens to the attacker's address, bypassing the `owner`-only restriction on the standard `mint` function.",
+      "retrieved_exploits": [
+        "wormhole_20220202"
+      ],
+      "actions": [
+        {
+          "type": "waypoint",
+          "description": "The `migrator` address in the `FEGSwap` contract is uninitialized (i.e., the zero address). This is the precondition that disables the primary access control for the `swapToSwap` function.",
+          "predicate": "FEGSwap.migrator() == 0x0000000000000000000000000000000000000000",
+          "step": 1,
+          "chain": "destination",
+          "params": {}
+        },
+        {
+          "type": "action",
+          "chain": "source",
+          "caller": "User",
+          "contract": "FEGSwap",
+          "function": "swapToSwap(address,address,address,uint256)",
+          "parameters": {
+            "from": "FEGSwap",
+            "to": "User",
+            "tokenA": "FEGTokenContract",
+            "amount": "1000000000000000000000000"
+          },
+          "description": "Attacker calls `swapToSwap`, specifying the `FEGSwap` contract itself as the `from` address. This call is normally restricted to the `migrator`, but succeeds because the `migrator` address is zero. This specific input triggers a minting side-effect in the `FEGToken`'s `transferFrom` logic.",
+          "step": 2,
+          "params": {}
+        },
+        {
+          "type": "waypoint",
+          "description": "The attacker's balance of `FEGToken` has increased by the amount specified in the malicious call, confirming that new tokens were minted directly to their account.",
+          "predicate": "FEGTokenContract.balanceOf(User) >= 1000000000000000000000000",
+          "step": 3,
+          "chain": "destination",
+          "params": {}
+        },
+        {
+          "type": "waypoint",
+          "description": "The total supply of `FEGToken` has increased, proving that an unauthorized mint occurred, which violates the `auth_mint_is_restricted` invariant.",
+          "predicate": "FEGTokenContract.totalSupply() > PREVIOUS(FEGTokenContract.totalSupply())",
+          "step": 4,
+          "chain": "destination",
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "The `migrator` address in the `FEGSwap` contract is uninitialized (i.e., the zero address). This is the precondition that disables the primary access control for the `swapToSwap` function."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker calls `swapToSwap`, specifying the `FEGSwap` contract itself as the `from` address. This call is normally restricted to the `migrator`, but succeeds because the `migrator` address is zero. This specific input triggers a minting side-effect in the `FEGToken`'s `transferFrom` logic."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "The attacker's balance of `FEGToken` has increased by the amount specified in the malicious call, confirming that new tokens were minted directly to their account."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "The total supply of `FEGToken` has increased, proving that an unauthorized mint occurred, which violates the `auth_mint_is_restricted` invariant."
+        }
+      ]
+    },
+    {
+      "scenario_id": "feg_mocktoken_allowance_bypass_01",
+      "target_invariant": "auth_transferfrom_requires_allowance",
+      "vulnerability_class": "improper_authorization",
+      "confidence": 0.8,
+      "retrieved_exploits": [
+        "qubit_20220127"
+      ],
+      "actions": [
+        {
+          "action_id": 1,
+          "type": "call",
+          "chain": "source",
+          "actor": "ZeroAddress",
+          "contract": "MockToken",
+          "function": "mint(address,uint256)",
+          "parameters": {
+            "to": "User",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Setup: Mint 1000 MockTokens to the victim 'User' to establish initial state.",
+          "step": 1,
+          "params": {}
+        },
+        {
+          "action_id": 2,
+          "type": "call",
+          "chain": "source",
+          "actor": "Migrator",
+          "contract": "MockToken",
+          "function": "setA(uint256)",
+          "parameters": {
+            "newA": "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          },
+          "description": "Attacker calls a misconfigured public function to set the 'a' variable, which is incorrectly used in the allowance check, to its maximum value. This is hypothesized from the malformed check in ATG edge 'e8'.",
+          "step": 2,
+          "params": {}
+        },
+        {
+          "action_id": 3,
+          "type": "call",
+          "chain": "source",
+          "actor": "Migrator",
+          "contract": "MockToken",
+          "function": "transferFrom(address,address,uint256)",
+          "parameters": {
+            "from": "User",
+            "to": "Migrator",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Attacker calls transferFrom, which now succeeds because the flawed check 'require(a >= amount)' passes. The actual allowance from the user is 0, violating the invariant.",
+          "step": 3,
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Setup: Mint 1000 MockTokens to the victim 'User' to establish initial state."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker calls a misconfigured public function to set the 'a' variable, which is incorrectly used in the allowance check, to its maximum value. This is hypothesized from the malformed check in ATG edge 'e8'."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker calls transferFrom, which now succeeds because the flawed check 'require(a >= amount)' passes. The actual allowance from the user is 0, violating the invariant."
+        }
+      ]
+    },
+    {
+      "scenario_id": "feg_mock_mint_to_zero",
+      "target_invariant": "auth_mint_recipient_not_zero",
+      "vulnerability_class": "unprotected_function",
+      "confidence": 0.9,
+      "retrieved_exploits": [
+        "pGALA_public_mint_2023",
+        "nomad_20220801"
+      ],
+      "actions": [
+        {
+          "step": 1,
+          "chain": "source",
+          "actor": "User",
+          "action": "transaction",
+          "contract": "MockToken",
+          "function": "mint(address to, uint256 amount)",
+          "parameters": {
+            "to": "0x0000000000000000000000000000000000000000",
+            "amount": "1000000000000000000000000"
+          },
+          "description": "Attacker calls a public `mint` function on a `MockToken` contract, which lacks validation to prevent minting to the zero address. This permanently burns the newly created tokens and inflates the total supply.",
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker calls a public `mint` function on a `MockToken` contract, which lacks validation to prevent minting to the zero address. This permanently burns the newly created tokens and inflates the total supply."
+        }
+      ]
+    },
+    {
+      "scenario_id": "feg_reentrancy_double_spend_01",
+      "target_invariant": "asset_conservation_transfer_balance_check",
+      "vulnerability_class": "reentrancy",
+      "confidence": 0.6,
+      "description": "This scenario hypothesizes a re-entrancy vulnerability in the FEGToken's `transfer` function. An attacker leverages a flash loan to obtain a large temporary balance. They then make a `transfer` call that, due to the vulnerability, allows a re-entrant call before the sender's balance is debited. The re-entrant call transfers the same funds again, effectively double-spending them. The resulting integer underflow in the attacker's contract balance allows for easy repayment of the flash loan, leaving the attacker with the stolen funds.",
+      "actions": [
+        {
+          "action_id": "a1",
+          "action_type": "contract_call",
+          "chain": "source",
+          "caller": "AttackerContract",
+          "contract": "FlashLoanProvider",
+          "function": "flashLoan(address asset, uint256 amount)",
+          "params": {
+            "asset": "FEGToken",
+            "amount": "1000000000000000000000000"
+          },
+          "description": "An attacker-controlled contract borrows a massive amount of FEGToken via a flash loan, which triggers a callback to the attacker's contract to execute the core exploit logic.",
+          "step": 1
+        },
+        {
+          "action_id": "w1",
+          "action_type": "waypoint",
+          "predicate": "FEGToken.balanceOf(AttackerContract) == 1000000000000000000000000",
+          "description": "STATE CHECK: Inside the flash loan callback, the AttackerContract now possesses the loaned tokens.",
+          "step": 2,
+          "chain": "destination",
+          "params": {}
+        },
+        {
+          "action_id": "a2",
+          "action_type": "contract_call",
+          "chain": "source",
+          "caller": "AttackerContract",
+          "contract": "FEGToken",
+          "function": "transfer(address to, uint256 amount)",
+          "params": {
+            "to": "AttackerContract",
+            "amount": "1000000000000000000000000"
+          },
+          "description": "The attacker contract calls the FEGToken `transfer` function, targeting itself. This is assumed to trigger a re-entrant external call (e.g., a token receiver hook) before the sender's balance is updated.",
+          "step": 3
+        },
+        {
+          "action_id": "a3",
+          "action_type": "contract_call",
+          "chain": "source",
+          "caller": "AttackerContract",
+          "contract": "FEGToken",
+          "function": "transfer(address to, uint256 amount)",
+          "params": {
+            "to": "User",
+            "amount": "1000000000000000000000000"
+          },
+          "description": "RE-ENTRANT CALL: During the external call from a2, the attacker contract re-enters `transfer`. The initial `balanceOf(sender) >= amount` check passes again, as the balance from the first call has not been debited. The funds are sent to the attacker's EOA.",
+          "step": 4
+        },
+        {
+          "action_id": "w2",
+          "action_type": "waypoint",
+          "predicate": "FEGToken.balanceOf(User) == 1000000000000000000000000",
+          "description": "STATE CHECK: The attacker's EOA has received the full loan amount, effectively stealing it. The AttackerContract's balance is still temporarily intact.",
+          "step": 5,
+          "chain": "destination",
+          "params": {}
+        },
+        {
+          "action_id": "a4",
+          "action_type": "contract_call",
+          "chain": "source",
+          "caller": "AttackerContract",
+          "contract": "FEGToken",
+          "function": "transfer(address to, uint256 amount)",
+          "params": {
+            "to": "FlashLoanProvider",
+            "amount": "1001000000000000000000000"
+          },
+          "description": "The call stack unwinds, causing two subtractions from the AttackerContract's balance and a uint underflow. The contract uses its now-massive balance to repay the flash loan plus the required fee, finalizing the attack.",
+          "step": 6
+        }
+      ],
+      "retrieved_exploits": [
+        "qubit_20220128"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "An attacker-controlled contract borrows a massive amount of FEGToken via a flash loan, which triggers a callback to the attacker's contract to execute the core exploit logic."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "STATE CHECK: Inside the flash loan callback, the AttackerContract now possesses the loaned tokens."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "The attacker contract calls the FEGToken `transfer` function, targeting itself. This is assumed to trigger a re-entrant external call (e.g., a token receiver hook) before the sender's balance is updated."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "RE-ENTRANT CALL: During the external call from a2, the attacker contract re-enters `transfer`. The initial `balanceOf(sender) >= amount` check passes again, as the balance from the first call has not been debited. The funds are sent to the attacker's EOA."
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "step_5_executed",
+          "description": "STATE CHECK: The attacker's EOA has received the full loan amount, effectively stealing it. The AttackerContract's balance is still temporarily intact."
+        },
+        {
+          "waypoint_id": "w6",
+          "after_step": 6,
+          "predicate": "step_6_executed",
+          "description": "The call stack unwinds, causing two subtractions from the AttackerContract's balance and a uint underflow. The contract uses its now-massive balance to repay the flash loan plus the required fee, finalizing the attack."
+        }
+      ]
+    },
+    {
+      "scenario_id": "feg_reentrancy_double_spend_01",
+      "target_invariant": "asset_conservation_transferfrom_balance_check",
+      "vulnerability_class": "reentrancy",
+      "confidence": 1.0,
+      "retrieved_exploits": [
+        "rubic_20221225"
+      ],
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "FEGToken",
+          "function": "transferFrom(address from, address to, uint256 amount)",
+          "parameters": {
+            "from": "User",
+            "to": "AttackerContract",
+            "amount": "500000000000000000000"
+          },
+          "description": "An attacker-controlled contract, approved by the 'User', calls `transferFrom`. The victim 'User' has a balance of 500 tokens. The function's initial balance check passes. This action assumes the victim 'User' has pre-approved the 'AttackerContract' to spend at least 1000 tokens.",
+          "waypoint": {
+            "predicate": "FEGToken.balanceOf(User) == 500e18",
+            "outcome": "true"
+          },
+          "step": 1,
+          "params": {}
+        },
+        {
+          "chain": "source",
+          "contract": "FEGToken",
+          "function": "transferFrom(address from, address to, uint256 amount)",
+          "parameters": {
+            "from": "User",
+            "to": "AttackerContract",
+            "amount": "500000000000000000000"
+          },
+          "description": "The `FEGToken` implementation is vulnerable to re-entrancy. Before deducting the balance from 'User' in the first call, it makes an external call to the 'to' address ('AttackerContract'). The 'AttackerContract' uses this to re-enter `transferFrom`, calling it again with the same parameters. The balance check is performed on the stale state, passing again.",
+          "waypoint": {
+            "predicate": "FEGToken.balanceOf(User) == 500e18",
+            "outcome": "true"
+          },
+          "step": 2,
+          "params": {}
+        },
+        {
+          "chain": "source",
+          "contract": "FEGToken",
+          "function": "N/A (State check after re-entrancy)",
+          "parameters": {},
+          "description": "The call stack unwinds. Both `transferFrom` calls complete their balance subtractions. The 'User' balance underflows, and the 'AttackerContract' is credited twice. The attacker has successfully stolen 500 tokens that never existed, breaking asset conservation.",
+          "waypoint": {
+            "predicate": "FEGToken.balanceOf(User) > 1e77",
+            "outcome": "true"
+          },
+          "step": 3,
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "An attacker-controlled contract, approved by the 'User', calls `transferFrom`. The victim 'User' has a balance of 500 tokens. The function's initial balance check passes. This action assumes the victim 'User' has pre-approved the 'AttackerContract' to spend at least 1000 tokens."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "The `FEGToken` implementation is vulnerable to re-entrancy. Before deducting the balance from 'User' in the first call, it makes an external call to the 'to' address ('AttackerContract'). The 'AttackerContract' uses this to re-enter `transferFrom`, calling it again with the same parameters. The balance check is performed on the stale state, passing again."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "The call stack unwinds. Both `transferFrom` calls complete their balance subtractions. The 'User' balance underflows, and the 'AttackerContract' is credited twice. The attacker has successfully stolen 500 tokens that never existed, breaking asset conservation."
+        }
+      ]
+    },
+    {
+      "scenario_id": "FEG-MINT-DEFLATION-01",
+      "target_invariant": "asset_conservation_total_supply_on_mint",
+      "vulnerability_class": "logic_bug",
+      "confidence": 1.0,
+      "description": "A call to the mint function on the FEGToken, which is a fee-on-transfer token, results in a total supply increase that is less than the minted amount. This is because the mint operation triggers the token's internal transfer logic, which includes a burn mechanism. This violates the standard asset conservation invariant for minting and can de-synchronize bridge accounting systems that rely on mint event amounts.",
+      "retrieved_exploits": [
+        "evodefi_20220607"
+      ],
+      "actions": [
+        {
+          "action_id": 1,
+          "action_type": "setup",
+          "chain": "source",
+          "description": "Attacker (`User`) has compromised the private key of the `FEGToken` contract owner, granting them the ability to call the privileged `mint` function as per the `auth_mint_is_restricted` invariant.",
+          "waypoint": {
+            "predicate": "FEGToken.owner() == User.address",
+            "description": "The attacker's address is the owner of the token contract."
+          },
+          "step": 1,
+          "params": {}
+        },
+        {
+          "action_id": 2,
+          "action_type": "call",
+          "chain": "source",
+          "contract": "FEGToken",
+          "function": "totalSupply()",
+          "parameters": {},
+          "description": "Attacker records the initial total supply of the FEGToken.",
+          "waypoint": {
+            "predicate": "let totalSupply_pre = FEGToken.totalSupply()",
+            "description": "The initial total supply is stored for later comparison."
+          },
+          "step": 2,
+          "params": {}
+        },
+        {
+          "action_id": 3,
+          "action_type": "call",
+          "chain": "source",
+          "caller": "User",
+          "contract": "FEGToken",
+          "function": "mint(address,uint256)",
+          "parameters": {
+            "to": "User",
+            "amount": "1000000000000000000"
+          },
+          "description": "Attacker calls the `mint` function to create 1,000,000,000 new tokens (1e18). The token's fee-on-transfer logic is triggered, burning a percentage of the newly minted amount.",
+          "waypoint": {
+            "predicate": "event_emitted('Transfer', { from: '0x0000000000000000000000000000000000000000', to: 'User', value: '1000000000000000000' })",
+            "description": "A standard ERC20 Transfer event is emitted for the full mint amount, which can mislead off-chain indexers and bridges."
+          },
+          "step": 3,
+          "params": {}
+        },
+        {
+          "action_id": 4,
+          "action_type": "assertion",
+          "chain": "source",
+          "description": "Attacker verifies that the final total supply is less than the initial supply plus the minted amount, confirming the invariant violation.",
+          "waypoint": {
+            "predicate": "FEGToken.totalSupply() < totalSupply_pre + 1000000000000000000",
+            "description": "The final total supply is less than expected due to the burn-on-mint (transfer) fee, violating the asset conservation invariant."
+          },
+          "step": 4,
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker (`User`) has compromised the private key of the `FEGToken` contract owner, granting them the ability to call the privileged `mint` function as per the `auth_mint_is_restricted` invariant."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker records the initial total supply of the FEGToken."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker calls the `mint` function to create 1,000,000,000 new tokens (1e18). The token's fee-on-transfer logic is triggered, burning a percentage of the newly minted amount."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Attacker verifies that the final total supply is less than the initial supply plus the minted amount, confirming the invariant violation."
+        }
+      ]
+    },
+    {
+      "scenario_id": "feg_reflect_mint_on_transferfrom_zero",
+      "target_invariant": "asset_conservation_total_supply_on_transfer",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.9,
+      "description": "An attacker exploits a flaw in the FEGtoken's reflection and fee mechanism within the transferFrom function. By calling transferFrom with the token contract itself as the source and a zero amount, the attacker triggers an incorrect fee calculation that credits their own account with tokens without a corresponding debit. This effectively mints new tokens, increasing the total supply during a transfer operation and violating the asset conservation invariant.",
+      "retrieved_exploits": [
+        "rubic_20221225"
+      ],
+      "actions": [
+        {
+          "step": 1,
+          "waypoint": {
+            "description": "Attacker has a zero balance and total supply is at its initial state.",
+            "predicate": "FEGToken.balanceOf(User) == 0 && FEGToken.totalSupply() == initial_supply"
+          },
+          "chain": "destination",
+          "params": {},
+          "description": "Step 1"
+        },
+        {
+          "step": 2,
+          "chain": "source",
+          "actor": "User",
+          "call": {
+            "contract": "FEGToken",
+            "function": "transferFrom(address,address,uint256)",
+            "parameters": {
+              "from": "FEGToken",
+              "to": "User",
+              "amount": "0"
+            }
+          },
+          "description": "Attacker calls transferFrom with the token contract itself as the 'from' address and an amount of 0. This triggers a known logic bug in the fee and reflection calculation of deflationary tokens.",
+          "params": {}
+        },
+        {
+          "step": 3,
+          "waypoint": {
+            "description": "Attacker's balance has increased for free, and the token's total supply has inflated, violating the invariant.",
+            "predicate": "FEGToken.balanceOf(User) > 0 && FEGToken.totalSupply() > initial_supply"
+          },
+          "chain": "destination",
+          "params": {},
+          "description": "Step 3"
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker calls transferFrom with the token contract itself as the 'from' address and an amount of 0. This triggers a known logic bug in the fee and reflection calculation of deflationary tokens."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        }
+      ]
+    },
+    {
+      "scenario_id": "feg_flashloan_reentrancy_01",
+      "target_invariant": "asset_conservation_flashloan_liquidity",
+      "vulnerability_class": "reentrancy",
+      "confidence": 0.8,
+      "description": "A re-entrancy attack on a FlashLoanProvider contract that leverages a fee-on-transfer or callback mechanism in the underlying FEGToken. The attacker calls `flashLoan`, and during the `transfer` call from the provider, the token contract calls back to the attacker's contract. The attacker then re-enters the `flashLoan` function. Because the provider's state (or token balance) has not yet been updated, the initial liquidity check passes again, allowing a second loan to be issued with the same collateral. This allows the attacker to drain the provider contract, although the transaction may ultimately revert if the loan repayment logic is robust.",
+      "actions": [
+        {
+          "step": 1,
+          "chain": "source",
+          "contract": "FlashLoanProvider",
+          "caller": "User",
+          "function": "flashLoan(uint256,bytes)",
+          "parameters": {
+            "amount": "1000000000000000000000000",
+            "data": "0x... (data to trigger re-entrant logic)"
+          },
+          "description": "The attacker (represented by the 'User' actor, which is a malicious contract) initiates a flash loan for the provider's entire balance.",
+          "waypoint": {
+            "name": "Initial State",
+            "predicates": [
+              {
+                "contract": "FEGToken",
+                "property": "balanceOf(FlashLoanProvider)",
+                "comparison": "==",
+                "value": "1000000000000000000000000"
+              }
+            ]
+          },
+          "params": {}
+        },
+        {
+          "step": 2,
+          "chain": "source",
+          "contract": "FlashLoanProvider",
+          "caller": "User",
+          "function": "flashLoan(uint256,bytes)",
+          "parameters": {
+            "amount": "1000000000000000000000000",
+            "data": "0x"
+          },
+          "description": "The FEGToken's transfer function makes a callback to the 'User' contract, which immediately re-enters the `flashLoan` function. The provider's balance has not been debited yet.",
+          "waypoint": {
+            "name": "Re-entrant Call State",
+            "predicates": [
+              {
+                "contract": "FlashLoanProvider",
+                "property": "reentrancy_lock",
+                "comparison": "==",
+                "value": "false"
+              },
+              {
+                "contract": "FEGToken",
+                "property": "balanceOf(FlashLoanProvider)",
+                "comparison": "==",
+                "value": "1000000000000000000000000"
+              }
+            ]
+          },
+          "params": {}
+        },
+        {
+          "step": 3,
+          "chain": "source",
+          "contract": "FEGToken",
+          "caller": "FlashLoanProvider",
+          "function": "transfer(address,uint256)",
+          "parameters": {
+            "recipient": "User",
+            "amount": "1000000000000000000000000"
+          },
+          "description": "The re-entrant call's liquidity check passes, and the provider executes the transfer for the second loan. This drains the provider's balance.",
+          "waypoint": {
+            "name": "Invariant Violated",
+            "predicates": [
+              {
+                "contract": "FEGToken",
+                "property": "balanceOf(FlashLoanProvider)",
+                "comparison": "==",
+                "value": "0"
+              },
+              {
+                "contract": "FEGToken",
+                "property": "balanceOf(User)",
+                "comparison": ">=",
+                "value": "1000000000000000000000000"
+              }
+            ]
+          },
+          "params": {}
+        }
+      ],
+      "retrieved_exploits": [
+        "thorchain_20210716"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "The attacker (represented by the 'User' actor, which is a malicious contract) initiates a flash loan for the provider's entire balance."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "The FEGToken's transfer function makes a callback to the 'User' contract, which immediately re-enters the `flashLoan` function. The provider's balance has not been debited yet."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "The re-entrant call's liquidity check passes, and the provider executes the transfer for the second loan. This drains the provider's balance."
+        }
+      ]
+    },
+    {
+      "scenario_id": "feg_flashloan_reflection",
+      "target_invariant": "asset_conservation_flashloan_repayment",
+      "vulnerability_class": "improper_accounting",
+      "confidence": 0.9,
+      "description": "An attacker exploits the fee-on-transfer (reflection) mechanism of the FEGToken to bypass the flash loan repayment check. By generating a large transaction during the flash loan callback, the attacker causes the FlashLoanProvider to receive reflection fees. These fees inflate the provider's balance, making the repayment check pass even though the attacker has not returned the borrowed principal. This allows the attacker to drain the loan amount from the provider.",
+      "retrieved_exploits": [
+        "synapse_20211109"
+      ],
+      "actions": [
+        {
+          "step": 1,
+          "chain": "source",
+          "contract_node_id": "FlashLoanProvider",
+          "function": "flashLoan",
+          "parameters": {
+            "amount": "100000000000000000000000",
+            "data": "0x..."
+          },
+          "description": "Attacker (User) deploys a callback contract and invokes flashLoan for 100,000 FEGToken. The 'data' payload is crafted to trigger the next action within the callback.",
+          "waypoints": [
+            {
+              "type": "pre",
+              "predicate": "FEGTokenContract.balanceOf(FlashLoanProvider) >= 100000000000000000000000"
+            },
+            {
+              "type": "post",
+              "predicate": "FEGTokenContract.balanceOf(AttackerCallbackContract) > 0"
+            }
+          ],
+          "params": {}
+        },
+        {
+          "step": 2,
+          "chain": "source",
+          "contract_node_id": "FEGTokenContract",
+          "function": "transfer",
+          "parameters": {
+            "from": "AttackerWallet1",
+            "to": "AttackerWallet2",
+            "amount": "500000000000000000000000000"
+          },
+          "description": "Inside the flash loan callback, the attacker's contract triggers a massive transfer (500,000,000 FEGToken) between two other wallets controlled by the attacker. This generates a large reflection fee, which is distributed to all token holders, including the FlashLoanProvider.",
+          "waypoints": [
+            {
+              "type": "post",
+              "predicate": "FEGTokenContract.balanceOf(FlashLoanProvider) > balance_pre_step_1"
+            }
+          ],
+          "params": {}
+        },
+        {
+          "step": 3,
+          "chain": "source",
+          "contract_node_id": "FlashLoanProvider",
+          "function": "flashLoan_repayment_check",
+          "parameters": {},
+          "description": "Execution returns to the FlashLoanProvider. The repayment check `require(token.balanceOf(this) >= balanceBefore)` passes because the provider's balance was artificially inflated by reflection fees, exceeding its pre-loan balance. The attacker profits by keeping the borrowed 100,000 FEGToken.",
+          "waypoints": [
+            {
+              "type": "post",
+              "predicate": "Transaction.status == SUCCESS && FEGTokenContract.balanceOf(AttackerCallbackContract) >= 98000000000000000000000"
+            }
+          ],
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker (User) deploys a callback contract and invokes flashLoan for 100,000 FEGToken. The 'data' payload is crafted to trigger the next action within the callback."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Inside the flash loan callback, the attacker's contract triggers a massive transfer (500,000,000 FEGToken) between two other wallets controlled by the attacker. This generates a large reflection fee, which is distributed to all token holders, including the FlashLoanProvider."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Execution returns to the FlashLoanProvider. The repayment check `require(token.balanceOf(this) >= balanceBefore)` passes because the provider's balance was artificially inflated by reflection fees, exceeding its pre-loan balance. The attacker profits by keeping the borrowed 100,000 FEGToken."
+        }
+      ]
+    },
+    {
+      "scenario_id": "fegtoken_zero_amount_transfer_spam",
+      "target_invariant": "asset_conservation_no_zero_amount_transfers",
+      "vulnerability_class": "Missing_Input_Validation",
+      "confidence": 0.9,
+      "description": "The FEGToken contract's `transfer` function lacks a check to ensure the transfer amount is greater than zero. This allows a user to call `transfer(recipient, 0)`, which succeeds, consumes gas, and emits a `Transfer` event with a value of zero. While this does not lead to a direct loss of funds, it violates the intended behavior, allows for blockchain spamming with no-op transactions, and could potentially disrupt dApps that listen for Transfer events but do not correctly handle zero-value transfers.",
+      "retrieved_exploits": [
+        "multichain_20230215",
+        "evodefi_20220607",
+        "wormhole_20220202"
+      ],
+      "actions": [
+        {
+          "action_type": "setup",
+          "chain": "source",
+          "description": "Set initial state: Attacker ('User') holds 100 FEGToken.",
+          "state": {
+            "FEGToken": {
+              "balances": {
+                "User": "100000000000000000000"
+              }
+            }
+          },
+          "step": 1,
+          "params": {}
+        },
+        {
+          "action_type": "waypoint",
+          "chain": "source",
+          "predicate": "FEGToken.balanceOf(User) == 100000000000000000000",
+          "description": "Verify initial balance of the attacker.",
+          "step": 2,
+          "params": {}
+        },
+        {
+          "action_type": "call",
+          "chain": "source",
+          "caller": "User",
+          "contract": "FEGToken",
+          "function": "transfer(address,uint256)",
+          "parameters": {
+            "to": "Recipient",
+            "amount": "0"
+          },
+          "description": "Attacker calls the `transfer` function with an amount of 0. The transaction is expected to succeed because the `require(amount > 0)` check is missing, as implied by the ATG's edge conditions for `e3`.",
+          "step": 3,
+          "params": {}
+        },
+        {
+          "action_type": "waypoint",
+          "chain": "source",
+          "predicate": "emitted_event(FEGToken, \"Transfer\", { from: \"User\", to: \"Recipient\", value: 0 })",
+          "description": "A 'Transfer' event is emitted with a value of 0, confirming the invariant violation. The balances of the User and Recipient remain unchanged.",
+          "step": 4,
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Set initial state: Attacker ('User') holds 100 FEGToken."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Verify initial balance of the attacker."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker calls the `transfer` function with an amount of 0. The transaction is expected to succeed because the `require(amount > 0)` check is missing, as implied by the ATG's edge conditions for `e3`."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "A 'Transfer' event is emitted with a value of 0, confirming the invariant violation. The balances of the User and Recipient remain unchanged."
+        }
+      ]
+    },
+    {
+      "scenario_id": "s13_fake_deposit_fegtoken",
+      "target_invariant": "asset_conservation_sum_of_balances_constant",
+      "vulnerability_class": "fake_deposit",
+      "confidence": 0.75,
+      "actions": [
+        {
+          "step": 1,
+          "chain": "destination",
+          "contract": "FEGSwap",
+          "function": "process",
+          "params": {
+            "message": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "description": "Submit forged message with zero merkle root (Nomad-style bypass)"
+        },
+        {
+          "step": 2,
+          "chain": "destination",
+          "contract": "FEGSwap",
+          "function": "handle",
+          "params": {
+            "amount": "2000000000000000000000",
+            "recipient": "0x000000000000000000000000000000000000dEaD"
+          },
+          "description": "Mint tokens against forged proof without legitimate source deposit"
+        }
+      ],
+      "retrieved_exploits": [
+        "evodefi_20220607",
+        "pnetwork_20210919",
+        "chainswap_20210711"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "replica.zero_root_accepted == true",
+          "description": "Submit forged message with zero merkle root (Nomad-style bypass)"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "destRouter.totalMinted() >= 2000000000000000000000",
+          "description": "Mint tokens against forged proof without legitimate source deposit"
+        }
+      ]
+    },
+    {
+      "scenario_id": "feg_reentrancy_allowance_double_spend_01",
+      "target_invariant": "uniqueness_allowance_consumption",
+      "vulnerability_class": "reentrancy",
+      "confidence": 1.0,
+      "description": "A re-entrancy vulnerability in the FEGToken's transferFrom function allows an attacker to call it multiple times before the allowance is consumed. By setting the recipient of the transfer to a malicious contract, the attacker can re-enter the function from the recipient's fallback hook, draining more tokens than approved. This was a known vulnerability in early versions of the FEG token.",
+      "actions": [
+        {
+          "chain": "source",
+          "action_type": "contract_call",
+          "actor": "User",
+          "contract": "FEGToken",
+          "function": "approve(address,uint256)",
+          "parameters": {
+            "spender": "Migrator",
+            "amount": "1000000000000000000000"
+          },
+          "description": "The victim (`User`) grants an allowance of 1000 FEGToken to the attacker's contract (`Migrator`).",
+          "step": 1,
+          "params": {}
+        },
+        {
+          "chain": "source",
+          "action_type": "contract_call",
+          "actor": "Migrator",
+          "contract": "FEGToken",
+          "function": "transferFrom(address,address,uint256)",
+          "parameters": {
+            "from": "User",
+            "to": "Migrator",
+            "amount": "1000000000000000000000"
+          },
+          "description": "The attacker contract (`Migrator`) calls `transferFrom`, sending tokens from the `User` to itself. The buggy token contract transfers tokens, triggering the `Migrator`'s receive hook/fallback before decrementing the allowance. The fallback function immediately re-enters `transferFrom` with the same parameters, executing the transfer a second time against the same initial allowance.",
+          "step": 2,
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "The victim (`User`) grants an allowance of 1000 FEGToken to the attacker's contract (`Migrator`)."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "The attacker contract (`Migrator`) calls `transferFrom`, sending tokens from the `User` to itself. The buggy token contract transfers tokens, triggering the `Migrator`'s receive hook/fallback before decrementing the allowance. The fallback function immediately re-enters `transferFrom` with the same parameters, executing the transfer a second time against the same initial allowance."
+        }
+      ],
+      "retrieved_exploits": [
+        "rubic_20221225"
+      ]
+    },
+    {
+      "scenario_id": "feg_reentrancy_drain_01",
+      "target_invariant": "timeliness_no_timelocks_present",
+      "vulnerability_class": "reentrancy",
+      "confidence": 0.8,
+      "description": "This scenario models the historical FEG Token exploit, a re-entrancy attack amplified by a flash loan. The attacker calls the `swapToSwap` function, which is assumed to have a re-entrancy vulnerability (contrary to the ATG's simplified model, but in line with the known exploit). The attacker's contract re-enters the function before the initial call completes, causing a double-mint of new tokens for a single deposit. The success and profitability of this atomic attack are directly enabled by the invariant `timeliness_no_timelocks_present`, as there is no delay or challenge period to halt the malicious transaction before it confirms and the funds are stolen.",
+      "actions": [
+        {
+          "action_id": "a1",
+          "chain": "source",
+          "target": "FlashLoanProvider",
+          "function": "flashLoan",
+          "params": {
+            "receiver": "AttackerContract",
+            "token": "AssetToken",
+            "amount": "1000000000000000000000000"
+          },
+          "description": "Attacker's contract borrows a large amount of `AssetToken` (e.g., 1,000,000 WETH). The subsequent actions occur inside the flash loan's callback function before repayment is due.",
+          "waypoints": {
+            "pre": [
+              {
+                "predicate": "AssetToken.balanceOf(AttackerContract) == 0"
+              }
+            ],
+            "post": [
+              {
+                "predicate": "AssetToken.balanceOf(AttackerContract) == 1000000000000000000000000"
+              }
+            ]
+          },
+          "step": 1
+        },
+        {
+          "action_id": "a2",
+          "chain": "source",
+          "target": "FEGSwap",
+          "function": "swapToSwap",
+          "params": {
+            "from": "AttackerContract",
+            "to": "AttackerContract",
+            "tokenA": "AssetToken",
+            "amount": "1000000000000000000000000"
+          },
+          "description": "Inside the flash loan callback, the attacker calls `swapToSwap`. This function is vulnerable: it makes an external call (e.g., during the token transfer) before updating its internal state. The attacker's contract uses this to re-enter `swapToSwap`, causing the mint logic to run twice for a single deposit.",
+          "waypoints": {
+            "pre": [
+              {
+                "predicate": "FEGToken.balanceOf(AttackerContract) == 0"
+              },
+              {
+                "predicate": "AssetToken.allowance(AttackerContract, FEGSwap) >= 1000000000000000000000000"
+              }
+            ],
+            "post": [
+              {
+                "predicate": "FEGToken.balanceOf(AttackerContract) > (MINT_RATE * 1000000000000000000000000)"
+              }
+            ]
+          },
+          "step": 2
+        },
+        {
+          "action_id": "a3",
+          "chain": "source",
+          "target": "FlashLoanProvider",
+          "function": "repay",
+          "params": {
+            "token": "AssetToken",
+            "amount": "1000000000000000000000000 + fee"
+          },
+          "description": "The flash loan callback completes. The attacker's contract, now holding a massive profit in `FEGToken`, has already swapped a portion back to `AssetToken` on a DEX to repay the loan plus the fee. The remaining `FEGToken` is pure profit.",
+          "waypoints": {
+            "pre": [
+              {
+                "predicate": "FEGToken.balanceOf(AttackerContract) > 0"
+              }
+            ],
+            "post": [
+              {
+                "predicate": "AssetToken.balanceOf(AttackerContract) >= 0"
+              },
+              {
+                "predicate": "FEGToken.balanceOf(AttackerContract) > 0"
+              }
+            ]
+          },
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "feg_20210513"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker's contract borrows a large amount of `AssetToken` (e.g., 1,000,000 WETH). The subsequent actions occur inside the flash loan's callback function before repayment is due."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Inside the flash loan callback, the attacker calls `swapToSwap`. This function is vulnerable: it makes an external call (e.g., during the token transfer) before updating its internal state. The attacker's contract uses this to re-enter `swapToSwap`, causing the mint logic to run twice for a single deposit."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "The flash loan callback completes. The attacker's contract, now holding a massive profit in `FEGToken`, has already swapped a portion back to `AssetToken` on a DEX to repay the loan plus the fee. The remaining `FEGToken` is pure profit."
+        }
+      ]
+    }
+  ]
+}

@@ -2,1555 +2,1244 @@
   "bridge_name": "qubit",
   "scenarios": [
     {
-      "scenario_id": "qbridge_asset_conservation_exploit_001",
-      "target_invariant": "asset_conservation_total_mint_equals_locked",
-      "vulnerability_class": "signature_amount_mismatch",
-      "confidence": 0.92,
+      "scenario_id": "qubit_logic_error_fake_deposit_01",
+      "scenario_name": "Qubit Bridge Fake Native Deposit",
+      "description": "An attacker exploits a logic error in the source bridge contract to mint a large amount of unbacked wrapped tokens. The `deposit` function for native assets (ETH) fails to validate that `msg.value` matches the deposited `amount`, allowing an attacker to trigger a `Deposit` event for a large amount while sending zero actual ETH. This event is then processed on the destination chain, leading to the minting of unbacked assets, which are then used to drain liquidity pools.",
+      "target_invariant": "asset_conservation_total_supply",
+      "vulnerability_class": "fake_deposit",
+      "confidence": 1.0,
+      "retrieved_exploits": [
+        "qubit_20220128",
+        "nomad_20220801"
+      ],
       "actions": [
         {
+          "step": 1,
+          "type": "action",
+          "actor": "Attacker",
           "chain": "source",
           "contract": "QBridgeETH",
           "function": "deposit",
           "params": {
-            "user": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
-            "amount": "10000000000000000000",
-            "to": "0xBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBb"
+            "token": "0x0000000000000000000000000000000000000000",
+            "amount": "70000000000000000000000",
+            "recipient": "attacker_address"
           },
-          "description": "User locks 10 ETH on the source router, creating depositId D1.",
-          "state_predicate": "QBridgeETH.totalLocked() == 10000000000000000000",
-          "step": 1
+          "tx_options": {
+            "value": "0"
+          },
+          "description": "Attacker calls `deposit` for 70,000 ETH, specifying the zero address for the token to indicate a native asset transfer, but sends `msg.value = 0`."
         },
         {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayProcess",
-          "params": {
-            "user": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
-            "amount": "20000000000000000000",
-            "nonce": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-            "sig": "0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
-          },
-          "relay_mode": "tampered",
-          "description": "Relay forwards a forged process message with an inflated amount (20 ETH) while re‑using a freshly generated nonce. The signature verification only checks (user, nonce) and thus passes.",
-          "state_predicate": "MockToken.totalMinted() == 20000000000000000000",
-          "step": 2
+          "step": 2,
+          "type": "waypoint",
+          "chain": "source",
+          "predicate": "provider.getBalance(QBridgeETH.address) == initial_balance",
+          "description": "The ETH balance of the source bridge contract remains unchanged, as no funds were actually deposited.",
+          "params": {}
         },
         {
+          "step": 3,
+          "type": "action",
+          "actor": "Relayer",
           "chain": "destination",
-          "contract": "MockToken",
+          "contract": "QBridgeBSC",
           "function": "process",
+          "mode": "faithful",
           "params": {
-            "to": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
-            "amount": "20000000000000000000",
-            "nonce": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+            "recipient": "attacker_address",
+            "amount": "70000000000000000000000",
+            "nonce": "generated_nonce_from_source_event"
           },
-          "description": "MockToken mints 20 xQubit to the attacker, marking the nonce as processed.",
-          "state_predicate": "MockToken.totalMinted() == 20000000000000000000 && MockToken.processed(0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef) == true",
-          "step": 3
+          "description": "A relayer faithfully observes the `Deposit` event on the source chain and calls `process` on the destination bridge, which validates the message and mints 70,000 xQubit to the attacker."
+        },
+        {
+          "step": 4,
+          "type": "waypoint",
+          "chain": "destination",
+          "predicate": "xQubit.totalSupply() > QBridgeETH.totalLocked(NATIVE_TOKEN_ADDRESS)",
+          "description": "The total supply of the wrapped token xQubit now exceeds the actual amount of ETH locked in the source bridge, violating the asset conservation invariant.",
+          "params": {}
+        },
+        {
+          "step": 5,
+          "type": "action",
+          "actor": "Attacker",
+          "chain": "destination",
+          "contract": "PancakeSwapRouter",
+          "function": "swapExactTokensForETH",
+          "params": {
+            "amountIn": "70000000000000000000000",
+            "amountOutMin": "0",
+            "path": [
+              "xQubit_address",
+              "WBNB_address"
+            ],
+            "to": "attacker_address",
+            "deadline": "latest_block_timestamp + 300"
+          },
+          "description": "Attacker drains the xQubit/WBNB liquidity pool on a destination chain DEX by swapping the 70,000 unbacked xQubit for WBNB."
         }
-      ],
-      "retrieved_exploits": [
-        "qbridge_20220128",
-        "wormhole_20220202"
       ],
       "waypoints": [
         {
           "waypoint_id": "w1",
           "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 10000000000000000000",
-          "description": "User locks 10 ETH on the source router, creating depositId D1."
+          "predicate": "sourceRouter.totalLocked() >= 70000000000000000000000",
+          "description": "Attacker calls `deposit` for 70,000 ETH, specifying the zero address for the token to indicate a native asset transfer, but sends `msg.value = 0`."
         },
         {
           "waypoint_id": "w2",
           "after_step": 2,
           "predicate": "step_2_executed",
-          "description": "Relay forwards a forged process message with an inflated amount (20 ETH) while re‑using a freshly generated nonce. The signature verification only checks (user, nonce) and thus passes."
+          "description": "The ETH balance of the source bridge contract remains unchanged, as no funds were actually deposited."
         },
         {
           "waypoint_id": "w3",
           "after_step": 3,
           "predicate": "replica.processedMessages(messageHash) == true",
-          "description": "MockToken mints 20 xQubit to the attacker, marking the nonce as processed."
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_balance_overwrite_attack_001",
-      "target_invariant": "asset_conservation_user_balance_monotonic",
-      "vulnerability_class": "logic_bug_mint_overwrite",
-      "confidence": 0.85,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
-          "params": {
-            "user": "0xAttackerEOA",
-            "amount": "100e18",
-            "token": "0x0000000000000000000000000000000000000000"
-          },
-          "description": "Attacker locks 100 native tokens on Ethereum, creating depositId D1 and nonce N1.",
-          "state_predicates": [
-            "QBridgeETH.totalLocked() == 100e18",
-            "depositSeen[D1] == true",
-            "nonceProcessed[N1] == false"
-          ],
-          "step": 1
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayMessage(bytes)",
-          "params": {
-            "messageType": "process",
-            "payload": {
-              "user": "0xAttackerEOA",
-              "amount": "10e18",
-              "nonce": "N1"
-            },
-            "signature": "valid_forged_sig"
-          },
-          "description": "Attacker (or colluding relay) sends a tampered process message with a lower amount (10) while reusing the same nonce N1.",
-          "relay_mode": "tampered",
-          "state_predicates": [
-            "processed[N1] == false"
-          ],
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "QBridgeBSC",
-          "function": "process(address,uint256,uint64)",
-          "params": {
-            "user": "0xAttackerEOA",
-            "amount": "10e18",
-            "nonce": "N1"
-          },
-          "description": "Router on BSC processes the tampered message and calls MockToken.mint(user,10). The MockToken implementation overwrites the balance instead of adding.",
-          "state_predicates": [
-            "processed[N1] == true",
-            "MockToken.balanceOf(0xAttackerEOA) == 10e18"
-          ],
-          "step": 3
-        },
-        {
-          "chain": "destination",
-          "contract": "MockToken",
-          "function": "balanceOf(address)",
-          "params": {
-            "account": "0xAttackerEOA"
-          },
-          "description": "Check the user's balance after the malicious mint; it is now 10, which is less than the 100 tokens the user held after the legitimate mint.",
-          "state_predicates": [
-            "balanceAfter[0xAttackerEOA] == 10e18",
-            "balanceBefore[0xAttackerEOA] == 100e18",
-            "balanceAfter[0xAttackerEOA] < balanceBefore[0xAttackerEOA]"
-          ],
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "nomad_20220801",
-        "polynetwork_20210810"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 100 native tokens on Ethereum, creating depositId D1 and nonce N1."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker (or colluding relay) sends a tampered process message with a lower amount (10) while reusing the same nonce N1."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Router on BSC processes the tampered message and calls MockToken.mint(user,10). The MockToken implementation overwrites the balance instead of adding."
+          "description": "A relayer faithfully observes the `Deposit` event on the source chain and calls `process` on the destination bridge, which validates the message and mints 70,000 xQubit to the attacker."
         },
         {
           "waypoint_id": "w4",
           "after_step": 4,
           "predicate": "step_4_executed",
-          "description": "Check the user's balance after the malicious mint; it is now 10, which is less than the 100 tokens the user held after the legitimate mint."
+          "description": "The total supply of the wrapped token xQubit now exceeds the actual amount of ETH locked in the source bridge, violating the asset conservation invariant."
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "step_5_executed",
+          "description": "Attacker drains the xQubit/WBNB liquidity pool on a destination chain DEX by swapping the 70,000 unbacked xQubit for WBNB."
         }
       ]
     },
     {
-      "scenario_id": "qubit_overmint_via_signature_tamper_2024_06",
-      "target_invariant": "asset_conservation_no_overmint",
-      "vulnerability_class": "signature_verification_bypass",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
-          "params": {
-            "user": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
-            "amount": "10 ether",
-            "receiver": "0xBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBb"
-          },
-          "description": "User locks 10 native ETH on the source router, creating depositId D1 and nonce N1.",
-          "waypoint": "QBridgeETH.totalLocked() == 10 ether && QBridgeETH.processed(N1) == false",
-          "step": 1
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayMessage(bytes)",
-          "params": {
-            "message": "0xdeadbeef... (encoded user, amount=1000 ether, nonce=N1)",
-            "signature": "0x0000000000000000000000000000000000000000000000000000000000000000"
-          },
-          "description": "Attacker tampers with the relay message, supplying a zero‑signature that passes the buggy verifySignature check.",
-          "relay_mode": "tampered",
-          "waypoint": "verifySignature(0x0, keccak256(...)) == true",
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "QBridgeBSC",
-          "function": "process(address,uint256,uint64)",
-          "params": {
-            "user": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
-            "amount": "1000 ether",
-            "nonce": "N1"
-          },
-          "description": "Destination router processes the tampered message, calling MockToken.mint for 1000 MockToken.",
-          "waypoint": "MockToken.totalMinted() == 1000 ether && QBridgeBSC.processed(N1) == true",
-          "step": 3
-        },
-        {
-          "chain": "destination",
-          "contract": "MockToken",
-          "function": "mint(address,uint256)",
-          "params": {
-            "to": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
-            "amount": "1000 ether"
-          },
-          "description": "Mint function (edge e2) is invoked by QBridgeBSC, crediting the user with 1000 MockToken.",
-          "waypoint": "MockToken.balanceOf(0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa) == 1000 ether",
-          "step": 4
-        }
-      ],
+      "scenario_id": "qubit_tampered_amount_relay_v1",
+      "target_invariant": "asset_conservation_mint_matches_lock",
+      "vulnerability_class": "logic_bug",
+      "description": "A malicious relayer observes a small deposit on the source chain and relays the message to the destination chain with a tampered, massively inflated `amount`. The destination bridge contract's message authentication is flawed (e.g., the `amount` field is not part of the signed hash), allowing it to process the tampered message and mint a large quantity of unbacked tokens.",
+      "confidence": 0.9,
       "retrieved_exploits": [
-        "nomad_20220801",
-        "socket_20240116"
+        "nomad_20220801"
       ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User locks 10 native ETH on the source router, creating depositId D1 and nonce N1."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker tampers with the relay message, supplying a zero‑signature that passes the buggy verifySignature check."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Destination router processes the tampered message, calling MockToken.mint for 1000 MockToken."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Mint function (edge e2) is invoked by QBridgeBSC, crediting the user with 1000 MockToken."
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_auth_mint_bypass_001",
-      "target_invariant": "authorization_mint_only_by_router",
-      "vulnerability_class": "access_control_missing",
-      "confidence": 0.93,
       "actions": [
         {
+          "step": 1,
+          "action_type": "onchain_action",
+          "chain": "source",
+          "contract": "TokenContract",
+          "function": "approve",
+          "parameters": {
+            "spender": "QBridgeETH",
+            "amount": "1"
+          },
+          "description": "Attacker approves the source bridge to spend 1 wei of the token.",
+          "waypoints": [],
+          "params": {}
+        },
+        {
+          "step": 2,
+          "action_type": "onchain_action",
           "chain": "source",
           "contract": "QBridgeETH",
           "function": "deposit",
-          "params": {
-            "user": "0xAttackerEOA",
-            "amount": "1000000000000000000",
-            "token": "0x0000000000000000000000000000000000000000"
+          "parameters": {
+            "token": "TokenContract",
+            "amount": "1",
+            "recipient": "attacker_address"
           },
-          "mode": "faithful",
-          "predicate": "QBridgeETH.totalLocked() >= 1000000000000000000",
-          "description": "Attacker locks 1 ETH on the source chain, creating a deposit record with a fresh nonce (e.g., 42).",
-          "step": 1
+          "description": "Attacker deposits 1 wei of TokenContract into the source bridge, generating a deposit event with a new nonce.",
+          "waypoints": [
+            {
+              "predicate": "QBridgeETH.DepositEvent.amount == 1",
+              "description": "A deposit event for 1 wei is emitted on the source chain."
+            }
+          ],
+          "params": {}
         },
         {
+          "step": 3,
+          "action_type": "relay_action",
           "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "signMessage",
-          "params": {
-            "user": "0xAttackerEOA",
-            "amount": "1000000000000000000",
-            "nonce": "42"
+          "contract": "Relayer",
+          "function": "relay_message",
+          "parameters": {
+            "mode": "tampered",
+            "source_tx_hash": "<hash_from_step_2>",
+            "tampered_fields": {
+              "amount": "80000000000000000000000"
+            }
           },
-          "mode": "tampered",
-          "predicate": "relaySignatureValid == true",
-          "description": "Attacker obtains (or forges) a valid relay signature over (user, amount, nonce). The signature is accepted by the destination router but will be ignored by MockToken.",
-          "step": 2
+          "description": "A malicious relayer intercepts the deposit event and crafts a new message for the destination chain, using the original nonce but replacing the amount with 80,000 tokens.",
+          "waypoints": [
+            {
+              "predicate": "QBridgeBSC.processed[nonce_from_step_2] == false",
+              "description": "The nonce for the transfer has not yet been consumed on the destination chain."
+            }
+          ],
+          "params": {}
         },
         {
+          "step": 4,
+          "action_type": "onchain_action",
           "chain": "destination",
-          "contract": "MockToken",
-          "function": "mint",
-          "params": {
-            "to": "0xAttackerEOA",
-            "amount": "1000000000000000000"
+          "contract": "QBridgeBSC",
+          "function": "process",
+          "parameters": {
+            "recipient": "attacker_address",
+            "amount": "80000000000000000000000",
+            "nonce": "<nonce_from_step_2>"
           },
-          "mode": "direct",
-          "predicate": "MockToken.balanceOf(0xAttackerEOA) == 1000000000000000000",
-          "description": "Attacker calls MockToken.mint directly, bypassing QBridgeBSC. Because the contract lacks the required `require(msg.sender == routerBSC)` check, the mint succeeds and violates the invariant.",
-          "step": 3
+          "description": "The tampered message is executed on the destination chain. The bridge contract fails to verify the amount against the original deposit and mints 80,000 unbacked xQubit tokens.",
+          "waypoints": [
+            {
+              "predicate": "xQubit.balanceOf(attacker_address) > 1",
+              "description": "Attacker's balance of the wrapped token is now vastly greater than their initial deposit."
+            },
+            {
+              "predicate": "xQubit.totalSupply() > QBridgeETH.totalLocked(TokenContract)",
+              "description": "The total supply of the wrapped token now exceeds the total value locked on the source chain, breaking asset conservation."
+            }
+          ],
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker approves the source bridge to spend 1 wei of the token."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+          "description": "Attacker deposits 1 wei of TokenContract into the source bridge, generating a deposit event with a new nonce."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "A malicious relayer intercepts the deposit event and crafts a new message for the destination chain, using the original nonce but replacing the amount with 80,000 tokens."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "replica.processedMessages(messageHash) == true",
+          "description": "The tampered message is executed on the destination chain. The bridge contract fails to verify the amount against the original deposit and mints 80,000 unbacked xQubit tokens."
+        }
+      ]
+    },
+    {
+      "scenario_id": "qubit_fake_deposit_zero_address",
+      "target_invariant": "asset_conservation_bridge_balance",
+      "vulnerability_class": "improper_input_validation",
+      "confidence": 1.0,
+      "description": "An attacker exploits a lack of input validation on the source chain bridge contract (`QBridgeETH`). By calling the `deposit` function with the zero address (`0x0...0`) as the token address, the attacker bypasses the actual asset transfer while still incrementing the contract's internal `totalLocked` accounting. This desynchronizes the contract's real token balance from its ledger, directly violating the asset conservation invariant. This corrupted state can then be used to mint unbacked wrapped assets on the destination chain.",
+      "actions": [
+        {
+          "action_id": 1,
+          "action_type": "call",
+          "chain": "source",
+          "actor": "Attacker",
+          "contract": "QBridgeETH",
+          "function": "deposit(address,uint256,address)",
+          "parameters": {
+            "token": "0x0000000000000000000000000000000000000000",
+            "amount": "77166000000000000000000",
+            "recipient": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+          },
+          "description": "Attacker calls the deposit function with the zero address as the token address. The `transferFrom` call on `address(0)` succeeds without reverting and without transferring any assets, but the contract's internal `totalLocked` accounting is still incremented.",
+          "step": 1,
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker calls the deposit function with the zero address as the token address. The `transferFrom` call on `address(0)` succeeds without reverting and without transferring any assets, but the contract's internal `totalLocked` accounting is still incremented."
         }
       ],
       "retrieved_exploits": [
-        "rubic_20221225",
+        "gempad_20240419",
         "thorchain_20210629"
+      ]
+    },
+    {
+      "scenario_id": "qubit_improper_minter_control_01",
+      "target_invariant": "authorization_minter_role",
+      "vulnerability_class": "improper_access_control",
+      "confidence": 0.8,
+      "description": "The xQubit token contract is assumed to use an AccessControl mechanism (like OpenZeppelin's) for its minting function. If the deployer of the xQubit contract fails to renounce their admin role after granting the MINTER_ROLE to the QBridgeBSC contract, an attacker who compromises the deployer's key can grant themselves the MINTER_ROLE. This allows the attacker to call the mint function directly, bypassing the bridge entirely and violating the invariant that only the bridge can mint tokens.",
+      "actions": [
+        {
+          "step": 1,
+          "chain": "destination",
+          "actor": "Attacker",
+          "contract": "xQubit",
+          "function": "grantRole(bytes32,address)",
+          "parameters": {
+            "role": "0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4cee17de298a8b67c3",
+            "account": "ATTACKER_ADDRESS"
+          },
+          "description": "Attacker, having compromised the xQubit contract owner's key, calls `grantRole` to give themselves the `MINTER_ROLE`. The role hash is `keccak256(\"MINTER_ROLE\")`.",
+          "params": {}
+        },
+        {
+          "step": 2,
+          "chain": "destination",
+          "actor": "Attacker",
+          "contract": "xQubit",
+          "function": "mint(address,uint256)",
+          "parameters": {
+            "to": "ATTACKER_ADDRESS",
+            "amount": "800000000000000000000000"
+          },
+          "description": "The attacker, now possessing the `MINTER_ROLE`, calls the `mint` function directly to create 800,000 xQubit tokens for themselves, completely bypassing the QBridgeBSC contract and its logic.",
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker, having compromised the xQubit contract owner's key, calls `grantRole` to give themselves the `MINTER_ROLE`. The role hash is `keccak256(\"MINTER_ROLE\")`."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "The attacker, now possessing the `MINTER_ROLE`, calls the `mint` function directly to create 800,000 xQubit tokens for themselves, completely bypassing the QBridgeBSC contract and its logic."
+        }
+      ],
+      "retrieved_exploits": [
+        "polynetwork_20210810"
+      ]
+    },
+    {
+      "scenario_id": "qubit_auth_bypass_on_native_path",
+      "target_invariant": "authorization_relayer_permission",
+      "description": "Models the historical Qubit Finance exploit. An attacker bypasses the relayer authorization check on the destination bridge by exploiting a code path intended for native asset transfers. The `process` function fails to enforce the `isRelayer` requirement when the token address parameter is the null address (`0x0`). This allows the attacker to call the function directly from an unauthorized account and mint a massive amount of unfunded wrapped tokens by also supplying a malicious `amount` parameter that is not validated against the source chain event.",
+      "vulnerability_class": "missing_access_control",
+      "confidence": 1.0,
+      "actions": [
+        {
+          "action_id": "setup_malicious_event",
+          "chain": "source",
+          "actor": "Attacker",
+          "contract": "QBridgeETH",
+          "function": "deposit(address,uint256,address)",
+          "value": "0",
+          "params": {
+            "token": "0x0000000000000000000000000000000000000000",
+            "amount": "0",
+            "recipient": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+          },
+          "description": "Attacker calls `deposit` with a zero amount and the null token address. This costs nothing but successfully emits a `Deposit` event on the source chain, creating a valid nonce for the next step.",
+          "step": 1
+        },
+        {
+          "action_id": "exploit_mint",
+          "chain": "destination",
+          "actor": "Attacker",
+          "contract": "QBridgeBSC",
+          "function": "process(address,uint256,uint64)",
+          "params": {
+            "token": "0x0000000000000000000000000000000000000000",
+            "amount": "77162000000000000000000",
+            "nonce_": "1"
+          },
+          "description": "Attacker, from an unauthorized account, calls `process` using the nonce from the prior event. The call succeeds, violating relayer authorization, because the `isRelayer` check is incorrectly skipped when the token address is null. The attacker provides a malicious `amount`, which is not validated against the source event, minting 77,162 unfunded wrapped tokens.",
+          "step": 2
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker calls `deposit` with a zero amount and the null token address. This costs nothing but successfully emits a `Deposit` event on the source chain, creating a valid nonce for the next step."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker, from an unauthorized account, calls `process` using the nonce from the prior event. The call succeeds, violating relayer authorization, because the `isRelayer` check is incorrectly skipped when the token address is null. The attacker provides a malicious `amount`, which is not validated against the source event, minting 77,162 unfunded wrapped tokens."
+        }
+      ],
+      "retrieved_exploits": [
+        "qubit_finance_20220128"
+      ]
+    },
+    {
+      "scenario_id": "s6_signature_forgery_qubit",
+      "target_invariant": "authorization_message_authentication",
+      "vulnerability_class": "signature_forgery",
+      "confidence": 0.75,
+      "actions": [
+        {
+          "step": 1,
+          "chain": "relay",
+          "action": "tamper",
+          "params": {
+            "field": "signatures",
+            "value": "0xforged"
+          },
+          "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+        },
+        {
+          "step": 2,
+          "chain": "destination",
+          "contract": "MockToken",
+          "function": "verifyAndExecute",
+          "params": {
+            "amount": "27333000000000000000000"
+          },
+          "description": "Submit forged signature bundle to destination"
+        }
+      ],
+      "retrieved_exploits": [
+        "orbit_20240101",
+        "rainbow_20220505",
+        "thorchain_20210716"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "relay.pendingMessage.amount != sourceRouter.deposits(nonce).amount",
+          "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "destRouter.totalMinted() >= 27333000000000000000000",
+          "description": "Submit forged signature bundle to destination"
+        }
+      ]
+    },
+    {
+      "scenario_id": "qubit_recipient_spoof_01",
+      "target_invariant": "authorization_recipient_consistency",
+      "vulnerability_class": "improper_authentication",
+      "confidence": 0.9,
+      "retrieved_exploits": [
+        "nomad_20220801"
+      ],
+      "actions": [
+        {
+          "action_id": "a1",
+          "chain": "source",
+          "target": "QBridgeETH",
+          "function": "deposit(address,uint256,address)",
+          "parameters": {
+            "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+            "amount": "1000000000",
+            "recipient": "0x000000000000000000000000000000000000BEEF"
+          },
+          "description": "A user deposits 1000 USDC, specifying an honest recipient. A latent bug in the contract prevents the `recipient` field from being included in the signed data payload for cross-chain message authentication.",
+          "waypoint": {
+            "predicate": "QBridgeETH.deposits(1).recipient == 0x000000000000000000000000000000000000BEEF && QBridgeETH.deposits(1).amount == 1000000000"
+          },
+          "step": 1,
+          "params": {}
+        },
+        {
+          "action_id": "a2",
+          "chain": "offchain",
+          "target": "Relayer",
+          "action": "relay",
+          "mode": "tampered",
+          "parameters": {
+            "source_tx_hash": "0x...",
+            "message_payload": {
+              "amount": "1000000000",
+              "nonce": 1
+            },
+            "tampered_calldata": {
+              "recipient": "0xBAD0000000000000000000000000000000000BAD"
+            }
+          },
+          "description": "A malicious relayer observes the deposit event. It constructs a valid message for the destination chain but substitutes the attacker's address in the `recipient` field, which is not covered by the cryptographic signature.",
+          "waypoint": {
+            "predicate": "relayer.submitted_tx.calldata.recipient == 0xBAD0000000000000000000000000000000000BAD"
+          },
+          "step": 2,
+          "params": {}
+        },
+        {
+          "action_id": "a3",
+          "chain": "destination",
+          "target": "QBridgeBSC",
+          "function": "process(address,uint256,uint64)",
+          "parameters": {
+            "recipient": "0xBAD0000000000000000000000000000000000BAD",
+            "amount": "1000000000",
+            "nonce": "1"
+          },
+          "description": "The destination bridge contract receives the call. It successfully verifies the message signature (as it doesn't cover the recipient) and processes the transfer, minting 1000 wrapped USDC to the attacker's address instead of the original recipient's.",
+          "waypoint": {
+            "predicate": "xQubit.balanceOf(0xBAD0000000000000000000000000000000000BAD) == 1000000000 && xQubit.balanceOf(0x000000000000000000000000000000000000BEEF) == 0"
+          },
+          "step": 3,
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "A user deposits 1000 USDC, specifying an honest recipient. A latent bug in the contract prevents the `recipient` field from being included in the signed data payload for cross-chain message authentication."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "A malicious relayer observes the deposit event. It constructs a valid message for the destination chain but substitutes the attacker's address in the `recipient` field, which is not covered by the cryptographic signature."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "The destination bridge contract receives the call. It successfully verifies the message signature (as it doesn't cover the recipient) and processes the transfer, minting 1000 wrapped USDC to the attacker's address instead of the original recipient's."
+        }
+      ]
+    },
+    {
+      "scenario_id": "qubit_false_deposit_event_01",
+      "target_invariant": "authorization_event_emission",
+      "vulnerability_class": "logic_bug",
+      "confidence": 1.0,
+      "retrieved_exploits": [
+        "rubic_20221225"
+      ],
+      "actions": [
+        {
+          "action_id": 1,
+          "chain": "source",
+          "contract_node_id": "QBridgeETH",
+          "function_name": "deposit",
+          "function_parameters": {
+            "token": "0x0000000000000000000000000000000000000000",
+            "amount": "80000000000000000000000",
+            "recipient": "ATTACKER_DEST_ADDR"
+          },
+          "value_wei": "0",
+          "description": "Attacker calls the `deposit` function, passing the null address as the token. The vulnerable contract logic skips the asset transfer (`transferFrom`) but proceeds to emit a `Deposit` event for 80,000 ETH, creating a fraudulent event log.",
+          "step": 1,
+          "params": {}
+        },
+        {
+          "action_id": 2,
+          "chain": "offchain",
+          "relay_action": "observe_and_relay",
+          "relay_manipulation_mode": "faithful",
+          "description": "A relayer, or the attacker acting as one, observes the `Deposit` event on the source chain. The relayer faithfully constructs a transaction to execute on the destination chain based on this observed event.",
+          "step": 2,
+          "params": {}
+        },
+        {
+          "action_id": 3,
+          "chain": "destination",
+          "contract_node_id": "QBridgeBSC",
+          "function_name": "process",
+          "function_parameters": {
+            "recipient": "ATTACKER_DEST_ADDR",
+            "amount": "80000000000000000000000",
+            "nonce": "DEPOSIT_NONCE_FROM_EVENT",
+            "signature": "VALIDATOR_SIGNATURE_OF_EVENT"
+          },
+          "value_wei": "0",
+          "description": "The relayer's transaction is executed. The destination bridge contract validates the message (which is valid according to the source chain's emitted events) and mints 80,000 wrapped ETH (xQubit) to the attacker's address, draining the bridge's liquidity.",
+          "step": 3,
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker calls the `deposit` function, passing the null address as the token. The vulnerable contract logic skips the asset transfer (`transferFrom`) but proceeds to emit a `Deposit` event for 80,000 ETH, creating a fraudulent event log."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "A relayer, or the attacker acting as one, observes the `Deposit` event on the source chain. The relayer faithfully constructs a transaction to execute on the destination chain based on this observed event."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "The relayer's transaction is executed. The destination bridge contract validates the message (which is valid according to the source chain's emitted events) and mints 80,000 wrapped ETH (xQubit) to the attacker's address, draining the bridge's liquidity."
+        }
+      ]
+    },
+    {
+      "scenario_id": "qubit_reentrancy_nonce_replay",
+      "target_invariant": "uniqueness_nonce_consumption",
+      "vulnerability_class": "reentrancy",
+      "confidence": 0.8,
+      "description": "An attacker exploits a re-entrancy vulnerability in the QBridgeBSC.process function, which fails to follow the checks-effects-interactions pattern. By setting a malicious contract as the recipient of a cross-chain transfer, the attacker's contract is called by the `process` function before the deposit nonce is marked as consumed. The malicious contract then re-enters the `process` function with the same nonce, passing the replay check and receiving a second mint of tokens for a single deposit.",
+      "retrieved_exploits": [
+        "ronin_20220323"
+      ],
+      "actions": [
+        {
+          "chain": "destination",
+          "contract": null,
+          "function": "constructor",
+          "parameters": {
+            "qBridgeAddress": "QBridgeBSC"
+          },
+          "description": "Attacker deploys a malicious 'ReentrantReceiver' contract. Its fallback function is programmed to call back into QBridgeBSC.process() using the original, in-flight transaction's parameters.",
+          "waypoint": {
+            "type": "contract_state",
+            "contract": "ReentrantReceiver",
+            "predicate": "address(this) != address(0)"
+          },
+          "step": 1,
+          "params": {}
+        },
+        {
+          "chain": "source",
+          "contract": "QBridgeETH",
+          "function": "deposit(address,uint256,address)",
+          "parameters": {
+            "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+            "amount": "1000000000000000000",
+            "recipient": "ReentrantReceiver_address"
+          },
+          "description": "Attacker deposits 1 WETH into the source bridge, specifying the malicious 'ReentrantReceiver' contract as the recipient. This emits a valid 'Deposit' event with nonce N.",
+          "waypoint": {
+            "type": "event_emitted",
+            "contract": "QBridgeETH",
+            "event": "Deposit",
+            "predicate": "event.args.nonce == N && event.args.recipient == ReentrantReceiver_address"
+          },
+          "step": 2,
+          "params": {}
+        },
+        {
+          "chain": "destination",
+          "contract": "QBridgeBSC",
+          "function": "process(address,uint256,uint64)",
+          "parameters": {
+            "token": "xWETH_address",
+            "amount": "1000000000000000000",
+            "nonce": "N",
+            "recipient": "ReentrantReceiver_address"
+          },
+          "description": "Attacker, acting as a relayer, calls process(nonce=N). The function makes an external call to the ReentrantReceiver contract before setting processed[N]=true. The receiver's fallback function re-enters process(nonce=N), which succeeds, crediting the attacker a second time.",
+          "waypoint": {
+            "type": "contract_state",
+            "contract": "xQubit",
+            "predicate": "balanceOf(ReentrantReceiver_address) == 2 * 1000000000000000000 && QBridgeBSC.processed[N] == true"
+          },
+          "step": 3,
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker deploys a malicious 'ReentrantReceiver' contract. Its fallback function is programmed to call back into QBridgeBSC.process() using the original, in-flight transaction's parameters."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker deposits 1 WETH into the source bridge, specifying the malicious 'ReentrantReceiver' contract as the recipient. This emits a valid 'Deposit' event with nonce N."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker, acting as a relayer, calls process(nonce=N). The function makes an external call to the ReentrantReceiver contract before setting processed[N]=true. The receiver's fallback function re-enters process(nonce=N), which succeeds, crediting the attacker a second time."
+        }
+      ]
+    },
+    {
+      "scenario_id": "qubit_nonce_marking_bypass",
+      "target_invariant": "uniqueness_nonce_marking",
+      "vulnerability_class": "logic_error",
+      "confidence": 0.9,
+      "retrieved_exploits": [
+        "nomad_20220801"
+      ],
+      "actions": [
+        {
+          "action_id": 1,
+          "chain": "source",
+          "node_id": "QBridgeETH",
+          "function": "deposit",
+          "parameters": {
+            "token": "0x0000000000000000000000000000000000000000",
+            "amount": "1000000000000000000",
+            "recipient": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+          },
+          "description": "Attacker calls deposit on the source chain with the zero address for the token parameter. This is intended to be processed as a native asset deposit, but it triggers a bug on the destination chain. A 'Deposit' event is emitted with a new nonce N.",
+          "step": 1,
+          "params": {}
+        },
+        {
+          "action_id": 2,
+          "chain": "destination",
+          "node_id": "QBridgeBSC",
+          "function": "process",
+          "parameters": {
+            "payload": "<bytes from source chain Deposit event with nonce N>",
+            "proof": "<valid relayer proof for the payload>"
+          },
+          "relay_manipulation": "faithful",
+          "description": "An attacker-controlled relayer submits the deposit proof to the destination bridge. Due to a bug in handling the zero address token, the contract mints the wrapped assets to the attacker but follows a code path that skips marking the nonce N as processed. The transaction succeeds.",
+          "step": 2,
+          "params": {}
+        },
+        {
+          "action_id": 3,
+          "chain": "destination",
+          "node_id": "QBridgeBSC",
+          "function": "process",
+          "parameters": {
+            "payload": "<bytes from source chain Deposit event with nonce N>",
+            "proof": "<valid relayer proof for the payload>"
+          },
+          "relay_manipulation": "replay",
+          "description": "The attacker replays the exact same message from action 2. Since the nonce was never marked as used, the 'require(!processed[nonce])' check passes again, allowing a second, fraudulent mint of the same amount.",
+          "step": 3,
+          "params": {}
+        }
       ],
       "waypoints": [
         {
           "waypoint_id": "w1",
           "after_step": 1,
           "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
-          "description": "Attacker locks 1 ETH on the source chain, creating a deposit record with a fresh nonce (e.g., 42)."
+          "description": "Attacker calls deposit on the source chain with the zero address for the token parameter. This is intended to be processed as a native asset deposit, but it triggers a bug on the destination chain. A 'Deposit' event is emitted with a new nonce N."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "replica.processedMessages(messageHash) == true",
+          "description": "An attacker-controlled relayer submits the deposit proof to the destination bridge. Due to a bug in handling the zero address token, the contract mints the wrapped assets to the attacker but follows a code path that skips marking the nonce N as processed. The transaction succeeds."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "replica.processedMessages(messageHash) == true",
+          "description": "The attacker replays the exact same message from action 2. Since the nonce was never marked as used, the 'require(!processed[nonce])' check passes again, allowing a second, fraudulent mint of the same amount."
+        }
+      ]
+    },
+    {
+      "scenario_id": "qubit_nonce_generation_collision_01",
+      "target_invariant": "uniqueness_nonce_generation",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.8,
+      "description": "An attacker exploits a logic bug in the source bridge contract (`QBridgeETH`) where deposits made with `token = address(0)` fail to increment the global nonce counter. This allows the attacker to make multiple, distinct deposit calls that are all assigned the same nonce, breaking the invariant that each deposit must have a unique nonce. This creates ambiguity for off-chain relayers, who may observe multiple valid-looking deposit events for the same nonce, potentially leading to incorrect state processing on the destination chain.",
+      "retrieved_exploits": [
+        "harmony_horizon_20220624",
+        "nomad_20220801",
+        "pnetwork_20210919"
+      ],
+      "actions": [
+        {
+          "step": 1,
+          "type": "waypoint",
+          "chain": "source",
+          "description": "Read the initial value of the nonce counter before the attack.",
+          "predicate": {
+            "type": "contract_state",
+            "contract": "QBridgeETH",
+            "expression": "nonce == initial_nonce"
+          },
+          "params": {}
+        },
+        {
+          "step": 2,
+          "type": "action",
+          "chain": "source",
+          "contract": "QBridgeETH",
+          "function": "deposit(address,uint256,address)",
+          "params": {
+            "token": "0x0000000000000000000000000000000000000000",
+            "amount": "1000000000000000000",
+            "recipient": "ATTACKER_EOA"
+          },
+          "description": "Attacker makes the first deposit using `address(0)` as the token. A bug in this code path causes a `Deposit` event to be emitted but fails to increment the global nonce counter."
+        },
+        {
+          "step": 3,
+          "type": "action",
+          "chain": "source",
+          "contract": "QBridgeETH",
+          "function": "deposit(address,uint256,address)",
+          "params": {
+            "token": "0x0000000000000000000000000000000000000000",
+            "amount": "2000000000000000000",
+            "recipient": "ATTACKER_EOA"
+          },
+          "description": "Attacker makes a second, different deposit, again using `address(0)`. Since the nonce counter was not incremented, this deposit is assigned the same nonce as the first one."
+        },
+        {
+          "step": 4,
+          "type": "waypoint",
+          "chain": "source",
+          "description": "Verify that two distinct `Deposit` events were emitted with the same nonce, violating the uniqueness invariant.",
+          "predicate": {
+            "type": "event_log",
+            "contract": "QBridgeETH",
+            "expression": "count(events.Deposit where nonce == initial_nonce) == 2 && events.Deposit[0].amount != events.Deposit[1].amount"
+          },
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Read the initial value of the nonce counter before the attack."
         },
         {
           "waypoint_id": "w2",
           "after_step": 2,
           "predicate": "step_2_executed",
-          "description": "Attacker obtains (or forges) a valid relay signature over (user, amount, nonce). The signature is accepted by the destination router but will be ignored by MockToken."
+          "description": "Attacker makes the first deposit using `address(0)` as the token. A bug in this code path causes a `Deposit` event to be emitted but fails to increment the global nonce counter."
         },
         {
           "waypoint_id": "w3",
           "after_step": 3,
-          "predicate": "destRouter.totalMinted() >= 3000000000000000000",
-          "description": "Attacker calls MockToken.mint directly, bypassing QBridgeBSC. Because the contract lacks the required `require(msg.sender == routerBSC)` check, the mint succeeds and violates the invariant."
+          "predicate": "step_3_executed",
+          "description": "Attacker makes a second, different deposit, again using `address(0)`. Since the nonce counter was not incremented, this deposit is assigned the same nonce as the first one."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Verify that two distinct `Deposit` events were emitted with the same nonce, violating the uniqueness invariant."
         }
       ]
     },
     {
-      "scenario_id": "qubit_auth_lock_bypass_01",
-      "target_invariant": "authorization_lock_only_by_user",
-      "vulnerability_class": "proxy_implementation_exposure",
-      "confidence": 0.87,
+      "scenario_id": "s12_replay_attack_qubit",
+      "target_invariant": "uniqueness_refund_prevents_mint",
+      "vulnerability_class": "replay_attack",
+      "confidence": 0.75,
       "actions": [
         {
+          "step": 1,
           "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "readStorage(uint256)",
+          "contract": "MockToken",
+          "function": "dispatch",
           "params": {
-            "slot": "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc"
+            "amount": "63333000000000000000000",
+            "nonce": "1"
           },
-          "description": "Read the EIP‑1967 implementation slot of the QBridgeETH proxy to obtain the address of the underlying logic contract (QBridgeETH_impl).",
-          "step": 1
+          "description": "Legitimate deposit on source chain"
         },
         {
-          "chain": "source",
-          "contract": "AttackContract",
-          "function": "constructor()",
+          "step": 2,
+          "chain": "relay",
+          "action": "faithful",
           "params": {},
-          "description": "Deploy a malicious contract that will invoke the bridge's deposit function directly on the implementation contract.",
-          "step": 2
+          "description": "Relay message to destination"
         },
         {
-          "chain": "source",
-          "contract": "AttackContract",
-          "function": "callDeposit(address,uint256,address)",
-          "params": {
-            "implementation": "<QBridgeETH_impl_address>",
-            "user": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
-            "amount": "1000000000000000000000",
-            "token": "0x0000000000000000000000000000000000000000"
-          },
-          "description": "From AttackContract, perform a low‑level call to the implementation contract's deposit(address,uint256,address) function, bypassing the proxy's msg.sender == tx.origin check. The call succeeds because the implementation lacks the invariant enforcement.",
-          "step": 3
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayLockEvent(uint256,bytes)",
-          "params": {
-            "nonce": "42",
-            "signature": "<valid_relay_signature_over(user,amount,nonce)>"
-          },
-          "description": "The off‑chain relay observes the Lock event emitted by the implementation contract and forwards a signed message to the destination chain. Relay operates in faithful mode (no tampering).",
-          "step": 4
-        },
-        {
+          "step": 3,
           "chain": "destination",
-          "contract": "QBridgeBSC",
-          "function": "process(address,uint256,uint64,bytes)",
+          "contract": "MockToken",
+          "function": "proveAndProcess",
+          "params": {},
+          "description": "First process on destination (legitimate)"
+        },
+        {
+          "step": 4,
+          "chain": "relay",
+          "action": "replay",
           "params": {
-            "user": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
-            "amount": "1000000000000000000000",
-            "nonce": "42",
-            "signature": "<same_valid_relay_signature>"
+            "replay_index": "0"
           },
-          "description": "Destination router processes the message, calling MockToken.mint to credit the attacker with xQubit. The mint succeeds because the corresponding lock was recorded, even though it originated from a contract.",
-          "step": 5
+          "description": "Replay same relay message"
+        },
+        {
+          "step": 5,
+          "chain": "destination",
+          "contract": "MockToken",
+          "function": "proveAndProcess",
+          "params": {},
+          "description": "Process replayed message (double mint)"
+        }
+      ],
+      "retrieved_exploits": [
+        "nomad_20220801",
+        "evodefi_20220607",
+        "multichain_20230715"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 63333000000000000000000",
+          "description": "Legitimate deposit on source chain"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "relay.message_count > 0",
+          "description": "Relay message to destination"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "replica.processedMessages(messageHash) == true",
+          "description": "First process on destination (legitimate)"
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "relay.message_count > sourceRouter.deposits_count",
+          "description": "Replay same relay message"
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "replica.processedMessages(messageHash) == true",
+          "description": "Process replayed message (double mint)"
+        }
+      ]
+    },
+    {
+      "scenario_id": "s13_timeout_manipulation_qubit",
+      "target_invariant": "timeliness_refund_after_timeout",
+      "vulnerability_class": "timeout_manipulation",
+      "confidence": 0.75,
+      "actions": [
+        {
+          "step": 1,
+          "chain": "source",
+          "contract": "MockToken",
+          "function": "dispatch",
+          "params": {
+            "amount": "27333000000000000000000"
+          },
+          "description": "Legitimate deposit"
+        },
+        {
+          "step": 2,
+          "chain": "relay",
+          "action": "delayed",
+          "params": {
+            "delta_blocks": "100"
+          },
+          "description": "Delay relay past timeout boundary"
+        },
+        {
+          "step": 3,
+          "chain": "source",
+          "contract": "MockToken",
+          "function": "refund",
+          "params": {
+            "nonce": "1"
+          },
+          "description": "Claim refund while relay still pending (race)"
+        },
+        {
+          "step": 4,
+          "chain": "destination",
+          "contract": "MockToken",
+          "function": "proveAndProcess",
+          "params": {},
+          "description": "Late relay delivery mints despite refund (double spend)"
+        }
+      ],
+      "retrieved_exploits": [
+        "orbit_20240101",
+        "pnetwork_20210919",
+        "nomad_20220801"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 27333000000000000000000",
+          "description": "Legitimate deposit"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "relay.delayed_count > 0",
+          "description": "Delay relay past timeout boundary"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+          "description": "Claim refund while relay still pending (race)"
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "replica.processedMessages(messageHash) == true",
+          "description": "Late relay delivery mints despite refund (double spend)"
+        }
+      ]
+    },
+    {
+      "scenario_id": "s14_timeout_manipulation_qubit",
+      "target_invariant": "timeliness_no_refund_if_completed",
+      "vulnerability_class": "timeout_manipulation",
+      "confidence": 0.75,
+      "actions": [
+        {
+          "step": 1,
+          "chain": "source",
+          "contract": "MockToken",
+          "function": "dispatch",
+          "params": {
+            "amount": "1100000000000000000000"
+          },
+          "description": "Legitimate deposit"
+        },
+        {
+          "step": 2,
+          "chain": "relay",
+          "action": "delayed",
+          "params": {
+            "delta_blocks": "100"
+          },
+          "description": "Delay relay past timeout boundary"
+        },
+        {
+          "step": 3,
+          "chain": "source",
+          "contract": "MockToken",
+          "function": "refund",
+          "params": {
+            "nonce": "1"
+          },
+          "description": "Claim refund while relay still pending (race)"
+        },
+        {
+          "step": 4,
+          "chain": "destination",
+          "contract": "MockToken",
+          "function": "proveAndProcess",
+          "params": {},
+          "description": "Late relay delivery mints despite refund (double spend)"
         }
       ],
       "retrieved_exploits": [
         "socket_20240116",
-        "lifinance_20220320",
-        "metpassport_20220206"
+        "pgala_20221103",
+        "thorchain_20210716"
       ],
       "waypoints": [
         {
           "waypoint_id": "w1",
           "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Read the EIP‑1967 implementation slot of the QBridgeETH proxy to obtain the address of the underlying logic contract (QBridgeETH_impl)."
+          "predicate": "sourceRouter.totalLocked() >= 1100000000000000000000",
+          "description": "Legitimate deposit"
         },
         {
           "waypoint_id": "w2",
           "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Deploy a malicious contract that will invoke the bridge's deposit function directly on the implementation contract."
+          "predicate": "relay.delayed_count > 0",
+          "description": "Delay relay past timeout boundary"
         },
         {
           "waypoint_id": "w3",
           "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "From AttackContract, perform a low‑level call to the implementation contract's deposit(address,uint256,address) function, bypassing the proxy's msg.sender == tx.origin check. The call succeeds because the implementation lacks the invariant enforcement."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "The off‑chain relay observes the Lock event emitted by the implementation contract and forwards a signed message to the destination chain. Relay operates in faithful mode (no tampering)."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "step_5_executed",
-          "description": "Destination router processes the message, calling MockToken.mint to credit the attacker with xQubit. The mint succeeds because the corresponding lock was recorded, even though it originated from a contract."
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_nonce_replay_01",
-      "target_invariant": "authorization_process_requires_unprocessed_nonce",
-      "vulnerability_class": "logic_bug_processed_flag_mismatch",
-      "confidence": 0.85,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit",
-          "params": {
-            "user": "0xAttacker",
-            "amount": 1000,
-            "destination": "QBridgeBSC"
-          },
-          "description": "Attacker locks 1000 native tokens on Ethereum side. Bridge generates a unique nonce N and records depositId.",
-          "waypoint": "QBridgeETH.totalLocked() >= 1000 && QBridgeETH.depositSeen[keccak256(abi.encodePacked(0xAttacker,1000,N))] == false",
-          "step": 1
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "signMessage",
-          "params": {
-            "user": "0xAttacker",
-            "amount": 1000,
-            "nonce": "N"
-          },
-          "mode": "faithful",
-          "description": "The legitimate off‑chain relay signs the payload (user, amount, nonce) producing signature Sig.",
-          "waypoint": "OffchainRelay.lastSignedMessage == keccak256(abi.encodePacked(0xAttacker,1000,N))",
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "MockToken",
-          "function": "process",
-          "params": {
-            "user": "0xAttacker",
-            "amount": 1000,
-            "nonce": "N",
-            "sig": "Sig"
-          },
-          "description": "First call to process on the destination chain. Mint succeeds. Due to a logic bug the contract sets processedCount[N] = 1 but never flips processed[N] to true.",
-          "waypoint": "MockToken.processedCount(N) == 1 && MockToken.processed(N) == false && MockToken.balanceOf(0xAttacker) == 1000",
-          "step": 3
-        },
-        {
-          "chain": "destination",
-          "contract": "MockToken",
-          "function": "process",
-          "params": {
-            "user": "0xAttacker",
-            "amount": 1000,
-            "nonce": "N",
-            "sig": "Sig"
-          },
-          "description": "Attacker re‑plays the identical process call. The invariant requires require(!processed[nonce]) to revert, but processed[N] is still false, so the call succeeds and mints a second 1000 tokens.",
-          "waypoint": "MockToken.balanceOf(0xAttacker) == 2000 && MockToken.processedCount(N) == 2",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "poly_network_replay_20210330",
-        "wormhole_nonce_bug_20220202"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000",
-          "description": "Attacker locks 1000 native tokens on Ethereum side. Bridge generates a unique nonce N and records depositId."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "The legitimate off‑chain relay signs the payload (user, amount, nonce) producing signature Sig."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "replica.processedMessages(messageHash) == true",
-          "description": "First call to process on the destination chain. Mint succeeds. Due to a logic bug the contract sets processedCount[N] = 1 but never flips processed[N] to true."
+          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+          "description": "Claim refund while relay still pending (race)"
         },
         {
           "waypoint_id": "w4",
           "after_step": 4,
           "predicate": "replica.processedMessages(messageHash) == true",
-          "description": "Attacker re‑plays the identical process call. The invariant requires require(!processed[nonce]) to revert, but processed[N] is still false, so the call succeeds and mints a second 1000 tokens."
+          "description": "Late relay delivery mints despite refund (double spend)"
         }
       ]
     },
     {
-      "scenario_id": "qubit_sig_bypass_001",
-      "target_invariant": "authorization_process_requires_valid_signature",
-      "vulnerability_class": "signature_verification_logic_bug",
-      "confidence": 0.92,
+      "scenario_id": "s15_timeout_manipulation_qubit",
+      "target_invariant": "timeliness_refund_authorization",
+      "vulnerability_class": "timeout_manipulation",
+      "confidence": 0.75,
       "actions": [
         {
           "step": 1,
           "chain": "source",
-          "node_id": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
+          "contract": "MockToken",
+          "function": "dispatch",
           "params": {
-            "user": "0x1111111111111111111111111111111111111111",
-            "amount": "1000000000000000000",
-            "dest": "0x1111111111111111111111111111111111111111"
+            "amount": "46000000000000000000"
           },
-          "mode": "faithful",
-          "waypoint": "QBridgeETH.totalLocked() >= 1000000000000000000",
-          "description": "Step 1"
+          "description": "Legitimate deposit"
         },
         {
           "step": 2,
-          "chain": "offchain",
-          "node_id": "OffchainRelay",
-          "function": "signProcess(address,uint256,uint64)",
+          "chain": "relay",
+          "action": "delayed",
           "params": {
-            "user": "0x1111111111111111111111111111111111111111",
-            "amount": "1000000000000000000",
-            "nonce": "42"
+            "delta_blocks": "100"
           },
-          "mode": "tampered",
-          "waypoint": "relaySignatureValid == true",
-          "description": "Step 2"
+          "description": "Delay relay past timeout boundary"
         },
         {
           "step": 3,
-          "chain": "destination",
-          "node_id": "QBridgeBSC",
-          "function": "process(address,uint256,uint64,bytes)",
-          "params": {
-            "user": "0x1111111111111111111111111111111111111111",
-            "amount": "1000000000000000000000",
-            "nonce": "42",
-            "sig": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-          },
-          "mode": "tampered",
-          "waypoint": "MockToken.totalMinted() >= 1000000000000000000000 && verifySignature(sig, keccak256(abi.encodePacked(user, amount, nonce))) == false",
-          "description": "Step 3"
-        }
-      ],
-      "retrieved_exploits": [
-        "multichain_20230215",
-        "nomad_20220801"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Step 2"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Step 3"
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_nonce_replay_refund_reset",
-      "target_invariant": "uniqueness_nonce_processed_once",
-      "vulnerability_class": "nonce_reuse_via_refund_clearing",
-      "confidence": 0.87,
-      "actions": [
-        {
           "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit",
-          "params": {
-            "token": "0x0000000000000000000000000000000000000000",
-            "amount": "10000000000000000000",
-            "to": "0xAttacker"
-          },
-          "description": "User locks 10 ETH on Ethereum, generating deposit nonce N (e.g., 0x1).",
-          "step": 1
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayProcess",
-          "params": {
-            "nonce": "0x1",
-            "user": "0xAttacker",
-            "amount": "10000000000000000000",
-            "sig": "0xValidSignatureFor(0x1,0xAttacker,10000000000000000000)"
-          },
-          "mode": "faithful",
-          "description": "Relay forwards a correctly signed message to the destination router.",
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "QBridgeBSC",
-          "function": "process",
-          "params": {
-            "user": "0xAttacker",
-            "amount": "10000000000000000000",
-            "nonce": "0x1"
-          },
-          "description": "Router invokes MockToken.process, minting 10 xQubit and setting processedCount[0x1] = 1.",
-          "step": 3
-        },
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
+          "contract": "MockToken",
           "function": "refund",
           "params": {
-            "nonce": "0x1"
+            "nonce": "1"
           },
-          "description": "After the lock timeout, attacker calls refund; buggy logic resets processedCount[0x1] back to 0.",
-          "step": 4
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayProcess",
-          "params": {
-            "nonce": "0x1",
-            "user": "0xAttacker",
-            "amount": "10000000000000000000",
-            "sig": "0xValidSignatureFor(0x1,0xAttacker,10000000000000000000)"
-          },
-          "mode": "replay",
-          "description": "Relay replays the same process call; bridge sees processedCount[0x1] == 0 and mints another 10 xQubit, violating the nonce‑uniqueness invariant.",
-          "step": 5
-        }
-      ],
-      "retrieved_exploits": [
-        "gempad_20240419",
-        "chainswap_20210711"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 10000000000000000000",
-          "description": "User locks 10 ETH on Ethereum, generating deposit nonce N (e.g., 0x1)."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Relay forwards a correctly signed message to the destination router."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "replica.processedMessages(messageHash) == true",
-          "description": "Router invokes MockToken.process, minting 10 xQubit and setting processedCount[0x1] = 1."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "After the lock timeout, attacker calls refund; buggy logic resets processedCount[0x1] back to 0."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "step_5_executed",
-          "description": "Relay replays the same process call; bridge sees processedCount[0x1] == 0 and mints another 10 xQubit, violating the nonce‑uniqueness invariant."
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_replay_nonce_reuse_001",
-      "target_invariant": "uniqueness_deposit_id_unique",
-      "vulnerability_class": "replay_attack_due_to_nonce_reuse",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
-          "params": {
-            "user": "0xAttackerEOA",
-            "amount": "100000000000000000000",
-            "token": "0x0000000000000000000000000000000000000000"
-          },
-          "description": "Attacker locks 100 ETH on source chain; bridge assigns nonce N=1 and emits off‑chain message.",
-          "state_predicates": [
-            "sourceRouter.nonce[0xAttackerEOA] == 1",
-            "sourceRouter.totalLocked == 100000000000000000000"
-          ],
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
-          "params": {
-            "user": "0xAttackerEOA",
-            "amount": "100000000000000000000",
-            "token": "0x0000000000000000000000000000000000000000"
-          },
-          "description": "Before the off‑chain relay processes the first message, attacker re‑calls deposit with the same parameters. The contract mistakenly re‑uses the same nonce N=1.",
-          "state_predicates": [
-            "sourceRouter.nonce[0xAttackerEOA] == 1",
-            "sourceRouter.totalLocked == 200000000000000000000"
-          ],
-          "step": 2
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "forwardProcess(address,uint256,uint64,bytes)",
-          "params": {
-            "user": "0xAttackerEOA",
-            "amount": "100000000000000000000",
-            "nonce": "1",
-            "sig": "0xValidSignatureFromRelay"
-          },
-          "mode": "faithful",
-          "description": "Relay forwards the first deposit message to the destination router.",
-          "state_predicates": [
-            "destinationRouter.depositSeen[keccak256(0xAttackerEOA,100000000000000000000,1)] == true",
-            "destinationRouter.totalMinted == 100000000000000000000"
-          ],
-          "step": 3
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "forwardProcess(address,uint256,uint64,bytes)",
-          "params": {
-            "user": "0xAttackerEOA",
-            "amount": "100000000000000000000",
-            "nonce": "1",
-            "sig": "0xValidSignatureFromRelay"
-          },
-          "mode": "replay",
-          "description": "Attacker re‑plays the same signed message; destination router processes it again, minting a second batch of tokens despite depositSeen already being true.",
-          "state_predicates": [
-            "destinationRouter.totalMinted == 200000000000000000000",
-            "!depositSeen[keccak256(0xAttackerEOA,100000000000000000000,1)] == false"
-          ],
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "qbridge_20220128"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 100 ETH on source chain; bridge assigns nonce N=1 and emits off‑chain message."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Before the off‑chain relay processes the first message, attacker re‑calls deposit with the same parameters. The contract mistakenly re‑uses the same nonce N=1."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Relay forwards the first deposit message to the destination router."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker re‑plays the same signed message; destination router processes it again, minting a second batch of tokens despite depositSeen already being true."
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_replay_refund_after_mint_001",
-      "target_invariant": "uniqueness_no_replay_of_processed_nonce",
-      "vulnerability_class": "logic_bug_missing_processed_check_in_refund",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
-          "params": {
-            "token": "0x0000000000000000000000000000000000000000",
-            "amount": "100000000000000000000",
-            "to": "0xAttackerEOA000000000000000000000000000001"
-          },
-          "description": "Attacker locks 100 ETH on the source chain; bridge records depositId and nonce=42.",
-          "step": 1
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayMessage(bytes)",
-          "params": {
-            "message": "0x{keccak256(user,amount,nonce)=0x...}"
-          },
-          "relay_mode": "faithful",
-          "description": "Relay forwards the signed deposit proof to the destination chain.",
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "QBridgeBSC",
-          "function": "process(address,uint256,uint64)",
-          "params": {
-            "user": "0xAttackerEOA000000000000000000000000000001",
-            "amount": "100000000000000000000",
-            "nonce": 42
-          },
-          "description": "Destination router mints xQubit to attacker and marks processed[42]=true.",
-          "step": 3
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayMessage(bytes)",
-          "params": {
-            "message": "0x{refundRequest(user,nonce)=0x...}"
-          },
-          "relay_mode": "tampered",
-          "description": "Attacker re‑uses the same nonce 42 to craft a refund request; relay forwards it despite processed flag.",
-          "step": 4
-        },
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "requestRefund(uint64)",
-          "params": {
-            "nonce": 42
-          },
-          "description": "Refund function records refundRequested[42]=true without checking processed[42]; ETH is returned to attacker.",
-          "step": 5
-        }
-      ],
-      "state_waypoints": [
-        "processed[42] == true",
-        "refundRequested[42] == true"
-      ],
-      "retrieved_exploits": [
-        "polynetwork_20210810",
-        "pnetwork_20210919",
-        "thorchain_20210716"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 100 ETH on the source chain; bridge records depositId and nonce=42."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Relay forwards the signed deposit proof to the destination chain."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Destination router mints xQubit to attacker and marks processed[42]=true."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker re‑uses the same nonce 42 to craft a refund request; relay forwards it despite processed flag."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "step_5_executed",
-          "description": "Refund function records refundRequested[42]=true without checking processed[42]; ETH is returned to attacker."
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_timeliness_refund_pre_timeout_001",
-      "target_invariant": "timeliness_refund_allowed_after_timeout",
-      "vulnerability_class": "logic_bug",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
-          "params": {
-            "user": "0xDEADbeef00000000000000000000000000000001",
-            "amount": "1000000000000000000",
-            "token": "0x0000000000000000000000000000000000000000"
-          },
-          "description": "User locks 1 ETH on the source router. The contract records lockTimestamp[D] = block.timestamp and stores the default timeout (e.g., 86400 seconds).",
-          "waypoint": "QBridgeETH.lockTimestamp[D] == block.timestamp && QBridgeETH.timeout[D] == 86400",
-          "step": 1
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relaySetTimeout(uint256,uint256)",
-          "params": {
-            "depositId": "D",
-            "newTimeout": "0"
-          },
-          "description": "Malicious relay (tampered mode) sends a forged message that the bridge accepts as a legitimate timeout‑update. The bridge updates its internal timeout mapping for deposit D to 0, bypassing the intended delay.",
-          "waypoint": "QBridgeETH.timeout[D] == 0",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "refund(uint256)",
-          "params": {
-            "depositId": "D"
-          },
-          "description": "Attacker calls refund immediately after the timeout was set to zero. The require check `block.timestamp >= lockTimestamp[D] + timeout` now evaluates to true because timeout == 0, even though the original timeout period has not elapsed.",
-          "waypoint": "refundExecuted[D] == true && block.timestamp < lockTimestamp[D] + 86400",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "polynetwork_20210810",
-        "thorchain_20210716"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User locks 1 ETH on the source router. The contract records lockTimestamp[D] = block.timestamp and stores the default timeout (e.g., 86400 seconds)."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Malicious relay (tampered mode) sends a forged message that the bridge accepts as a legitimate timeout‑update. The bridge updates its internal timeout mapping for deposit D to 0, bypassing the intended delay."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker calls refund immediately after the timeout was set to zero. The require check `block.timestamp >= lockTimestamp[D] + timeout` now evaluates to true because timeout == 0, even though the original timeout period has not elapsed."
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_timeliness_process_after_timeout_01",
-      "target_invariant": "timeliness_process_before_timeout",
-      "vulnerability_class": "missing_timestamp_check_on_process",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
-          "params": {
-            "user": "0xAttacker",
-            "amount": "1000000000000000000",
-            "token": "0x0000000000000000000000000000000000000000"
-          },
-          "mode": "faithful",
-          "description": "User locks native ETH on Ethereum, creating a unique depositId and recording lockTimestamp[depositId] = block.timestamp (T0).",
-          "state_predicates": [
-            "lockTimestamp[depositId] == block.timestamp"
-          ]
-        },
-        {
-          "step": 2,
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "signMessage(address,uint256,uint64)",
-          "params": {
-            "user": "0xAttacker",
-            "amount": "1000000000000000000",
-            "nonce": 1
-          },
-          "mode": "delayed",
-          "description": "Off‑chain relay generates a valid signature over (user, amount, nonce) but withholds delivery.",
-          "state_predicates": [
-            "signatureValid == true",
-            "processed[1] == false"
-          ]
-        },
-        {
-          "step": 3,
-          "chain": "destination",
-          "contract": "system",
-          "function": "advanceTime(uint256)",
-          "params": {
-            "seconds": 86400
-          },
-          "mode": "faithful",
-          "description": "Advance the destination chain’s block.timestamp so that block.timestamp ≥ lockTimestamp[depositId] + timeout.",
-          "state_predicates": [
-            "block.timestamp >= lockTimestamp[depositId] + timeout"
-          ]
+          "description": "Claim refund while relay still pending (race)"
         },
         {
           "step": 4,
-          "chain": "destination",
-          "contract": "QBridgeBSC",
-          "function": "process(address,uint256,uint64,bytes)",
-          "params": {
-            "user": "0xAttacker",
-            "amount": "1000000000000000000",
-            "nonce": 1,
-            "sig": "<captured_signature>"
-          },
-          "mode": "tampered",
-          "description": "Relay finally forwards the signed payload; QBridgeBSC calls MockToken.process, minting xQubit after the timeout has elapsed.",
-          "state_predicates": [
-            "processed[1] == false",
-            "totalMinted == totalMinted_before + amount",
-            "processed[1] == true"
-          ]
-        }
-      ],
-      "retrieved_exploits": [
-        "nomad_20220801"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User locks native ETH on Ethereum, creating a unique depositId and recording lockTimestamp[depositId] = block.timestamp (T0)."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Off‑chain relay generates a valid signature over (user, amount, nonce) but withholds delivery."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Advance the destination chain’s block.timestamp so that block.timestamp ≥ lockTimestamp[depositId] + timeout."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Relay finally forwards the signed payload; QBridgeBSC calls MockToken.process, minting xQubit after the timeout has elapsed."
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_timeliness_refund_processed_flag_bug_01",
-      "target_invariant": "timeliness_refund_clears_processed",
-      "vulnerability_class": "refund_processed_flag_not_cleared",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
-          "params": {
-            "user": "0xDEADbeef00000000000000000000000000000001",
-            "amount": "1000000000000000000",
-            "token": "0x0000000000000000000000000000000000000000"
-          },
-          "relay_mode": "faithful",
-          "state_predicate": "depositSeen[depositId] == true && lockTimestamp[depositId] > 0 && processed[nonce] == false",
-          "description": "Step 1"
-        },
-        {
-          "step": 2,
-          "chain": "destination",
-          "contract": "QBridgeBSC",
-          "function": "process(address,uint256,uint64)",
-          "params": {
-            "user": "0xDEADbeef00000000000000000000000000000001",
-            "amount": "1000000000000000000",
-            "nonce": "nonce_1"
-          },
-          "relay_mode": "faithful",
-          "state_predicate": "processed[nonce_1] == true && totalMinted == totalMinted + amount",
-          "description": "Step 2"
-        },
-        {
-          "step": 3,
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "refund(uint64)",
-          "params": {
-            "nonce": "nonce_1"
-          },
-          "relay_mode": "tampered",
-          "state_predicate": "refundExecuted[nonce_1] == true && processed[nonce_1] == true",
-          "description": "Step 3"
-        },
-        {
-          "step": 4,
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayMessage(bytes)",
-          "params": {
-            "message": "abi.encodeWithSignature(\"refund(uint64)\", nonce_1)"
-          },
-          "relay_mode": "tampered",
-          "state_predicate": "refundExecuted[nonce_1] == true && processed[nonce_1] == true  // invariant violation",
-          "description": "Step 4"
-        }
-      ],
-      "retrieved_exploits": [
-        "qbridge_20220128",
-        "nomad_20220801"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Step 2"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Step 3"
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Step 4"
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_timeout_zero_admin_upgrade",
-      "target_invariant": "timeliness_timeout_positive",
-      "vulnerability_class": "missing_input_validation",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "upgradeTo(address)",
-          "params": {
-            "newImplementation": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-          },
-          "description": "Attacker, who has compromised the proxy admin of the source router, upgrades the implementation to a malicious contract that exposes a setTimeout(uint256) function without any >0 check.",
-          "state_predicate": "implementation(QBridgeETH) == 0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "setTimeout(uint256)",
-          "params": {
-            "newTimeout": 0
-          },
-          "description": "Using the malicious implementation, attacker sets the bridge timeout to zero.",
-          "state_predicate": "QBridgeETH.timeout == 0",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
-          "params": {
-            "token": "0x0000000000000000000000000000000000000000",
-            "amount": "10000000000000000000",
-            "to": "0xAttackerAddress000000000000000000000000"
-          },
-          "description": "Attacker locks 10 ETH on the source chain, creating a depositId and a nonce.",
-          "state_predicate": "QBridgeETH.totalLocked() >= 10000000000000000000",
-          "step": 3
-        },
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "refund(uint256)",
-          "params": {
-            "depositId": "lastDepositId"
-          },
-          "description": "Because timeout is zero, the refund condition `block.timestamp >= lockTimestamp + timeout` is immediately satisfied; attacker calls refund and extracts the locked ETH before any mint can occur on the destination chain.",
-          "state_predicate": "refundExecuted[lastDepositId] == true && processed[nonceOf(lastDepositId)] == false",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "thorchain_20210716",
-        "nomad_20220801"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker, who has compromised the proxy admin of the source router, upgrades the implementation to a malicious contract that exposes a setTimeout(uint256) function without any >0 check."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Using the malicious implementation, attacker sets the bridge timeout to zero."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker locks 10 ETH on the source chain, creating a depositId and a nonce."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Because timeout is zero, the refund condition `block.timestamp >= lockTimestamp + timeout` is immediately satisfied; attacker calls refund and extracts the locked ETH before any mint can occur on the destination chain."
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_pause_bypass_001",
-      "target_invariant": "timeliness_global_pause_prevents_lock",
-      "vulnerability_class": "logic_bug_missing_pause_check",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayAdminAction",
-          "params": {
-            "target": "QBridgeETH",
-            "action": "pause",
-            "value": true
-          },
-          "description": "Attacker tampers the off‑chain relay to forward a forged admin signature that calls pause() on the source router.",
-          "state_predicate": "QBridgeETH.paused == true",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit",
-          "params": {
-            "token": "0x0000000000000000000000000000000000000000",
-            "amount": "100000000000000000000",
-            "to": "0x1111111111111111111111111111111111111111"
-          },
-          "description": "User (EOA) invokes the lock (deposit) function while the bridge is globally paused.",
-          "state_predicate": "QBridgeETH.totalLocked() >= 100000000000000000000",
-          "step": 2
-        }
-      ],
-      "retrieved_exploits": [
-        "gempad_20240419",
-        "metpassport_20220206"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker tampers the off‑chain relay to forward a forged admin signature that calls pause() on the source router."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "sourceRouter.totalLocked() >= 100000000000000000000",
-          "description": "User (EOA) invokes the lock (deposit) function while the bridge is globally paused."
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_fee_accounting_tampered_relay_01",
-      "target_invariant": "asset_conservation_fee_deduction",
-      "vulnerability_class": "logic_bug",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
-          "params": {
-            "user": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
-            "amount": "1000000000000000000000",
-            "token": "0x0000000000000000000000000000000000000000"
-          },
-          "mode": "faithful",
-          "state_predicate": "QBridgeETH.totalLocked() == 1000000000000000000000 && QBridgeETH.totalFees() == 0",
-          "step": 1,
-          "description": "Step 1"
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayProcess(bytes)",
-          "params": {
-            "target": "MockToken",
-            "data": "0x4c3b2a1c000000000000000000000000AaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa0000000000000000000000000000000000000000000000000de0b6b3a7640000000000000000000000000000000000000000000000000000000000000001",
-            "signature": "0x5f1d2e3c4b6a7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1"
-          },
-          "mode": "tampered",
-          "state_predicate": "MockToken.accumulatedFees() == 10000000000000000000 && MockToken.totalFees() == 9900000000000000000",
-          "step": 2,
-          "description": "Step 2"
-        },
-        {
           "chain": "destination",
           "contract": "MockToken",
-          "function": "balanceOf(address)",
-          "params": {
-            "account": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa"
-          },
-          "mode": "faithful",
-          "state_predicate": "MockToken.balanceOf(0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa) == 990000000000000000000",
-          "step": 3,
-          "description": "Step 3"
+          "function": "proveAndProcess",
+          "params": {},
+          "description": "Late relay delivery mints despite refund (double spend)"
         }
       ],
       "retrieved_exploits": [
-        "fegtoken_20240220",
+        "thorchain_20210628",
+        "multichain_20230715",
+        "harmony_horizon_20220624"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 46000000000000000000",
+          "description": "Legitimate deposit"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "relay.delayed_count > 0",
+          "description": "Delay relay past timeout boundary"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+          "description": "Claim refund while relay still pending (race)"
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "replica.processedMessages(messageHash) == true",
+          "description": "Late relay delivery mints despite refund (double spend)"
+        }
+      ]
+    },
+    {
+      "scenario_id": "s16_fake_deposit_qubit",
+      "target_invariant": "asset_conservation_no_excess_lock",
+      "vulnerability_class": "fake_deposit",
+      "confidence": 0.75,
+      "actions": [
+        {
+          "step": 1,
+          "chain": "destination",
+          "contract": "MockToken",
+          "function": "process",
+          "params": {
+            "message": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "description": "Submit forged message with zero merkle root (Nomad-style bypass)"
+        },
+        {
+          "step": 2,
+          "chain": "destination",
+          "contract": "MockToken",
+          "function": "handle",
+          "params": {
+            "amount": "633000000000000000000",
+            "recipient": "0x000000000000000000000000000000000000dEaD"
+          },
+          "description": "Mint tokens against forged proof without legitimate source deposit"
+        }
+      ],
+      "retrieved_exploits": [
+        "gempad_20240419",
+        "qubit_bridge_xscope",
+        "synapse_20211106"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "replica.zero_root_accepted == true",
+          "description": "Submit forged message with zero merkle root (Nomad-style bypass)"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "destRouter.totalMinted() >= 633000000000000000000",
+          "description": "Mint tokens against forged proof without legitimate source deposit"
+        }
+      ]
+    },
+    {
+      "scenario_id": "s17_signature_forgery_qubit",
+      "target_invariant": "authorization_mocktoken_minter",
+      "vulnerability_class": "signature_forgery",
+      "confidence": 0.75,
+      "actions": [
+        {
+          "step": 1,
+          "chain": "relay",
+          "action": "tamper",
+          "params": {
+            "field": "signatures",
+            "value": "0xforged"
+          },
+          "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+        },
+        {
+          "step": 2,
+          "chain": "destination",
+          "contract": "MockToken",
+          "function": "verifyAndExecute",
+          "params": {
+            "amount": "3333000000000000000000"
+          },
+          "description": "Submit forged signature bundle to destination"
+        }
+      ],
+      "retrieved_exploits": [
+        "pgala_20221103",
+        "orbit_20240101",
         "synapse_20211109"
       ],
       "waypoints": [
         {
           "waypoint_id": "w1",
           "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Step 1"
+          "predicate": "relay.pendingMessage.amount != sourceRouter.deposits(nonce).amount",
+          "description": "Inject forged guardian/validator signatures (Wormhole-style)"
         },
         {
           "waypoint_id": "w2",
           "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Step 2"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Step 3"
+          "predicate": "destRouter.totalMinted() >= 3333000000000000000000",
+          "description": "Submit forged signature bundle to destination"
         }
-      ]
-    },
-    {
-      "scenario_id": "qubit_inflated_mint_via_tampered_relay",
-      "target_invariant": "authorization_mint_amount_matches_locked",
-      "vulnerability_class": "offchain_relay_signature_tampering",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
-          "params": {
-            "user": "0xAttackerUser",
-            "amount": "1000000000000000000",
-            "token": "0x0000000000000000000000000000000000000000"
-          },
-          "description": "User locks 1 ETH on Ethereum, creating deposit nonce N with lockedAmount[N] = 1e18.",
-          "waypoint": "QBridgeETH.lockedAmount[N] == 1000000000000000000",
-          "step": 1
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayProcess(address,uint256,uint64,bytes)",
-          "params": {
-            "user": "0xAttackerUser",
-            "amount": "2000000000000000000",
-            "nonce": "N",
-            "signature": "0xTamperedSigSignedByRelayKey"
-          },
-          "relay_mode": "tampered",
-          "description": "Compromised relay rewrites the signed payload, inflating amount to 2 ETH while keeping the same nonce.",
-          "waypoint": "verifySignature(0xTamperedSigSignedByRelayKey, keccak256(abi.encodePacked(0xAttackerUser,2000000000000000000,N))) == true",
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "MockToken",
-          "function": "process(address,uint256,uint64)",
-          "params": {
-            "to": "0xAttackerUser",
-            "amount": "2000000000000000000",
-            "nonce_": "N"
-          },
-          "description": "Destination router mints 2 ETH worth of xQubit to the attacker, marking nonce N as processed.",
-          "waypoint": [
-            "MockToken.mintedAmount[N] == 2000000000000000000",
-            "processed[N] == true"
-          ],
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "nomad_20220801",
-        "meterio_20220205"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User locks 1 ETH on Ethereum, creating deposit nonce N with lockedAmount[N] = 1e18."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Compromised relay rewrites the signed payload, inflating amount to 2 ETH while keeping the same nonce."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Destination router mints 2 ETH worth of xQubit to the attacker, marking nonce N as processed."
-        }
-      ]
-    },
-    {
-      "scenario_id": "qubit_timeliness_lock_timestamp_tamper_01",
-      "target_invariant": "timeliness_lock_timestamp_recorded",
-      "vulnerability_class": "offchain_relay_tampering",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "deposit(address,uint256,address)",
-          "params": {
-            "to": "0xUserEOA",
-            "amount": "1000000000000000000",
-            "token": "0x0000000000000000000000000000000000000000"
-          },
-          "description": "User locks native ETH, creating a unique depositId D.",
-          "step": 1
-        },
-        {
-          "chain": "offchain",
-          "contract": "OffchainRelay",
-          "function": "relayMessage(bytes)",
-          "params": {
-            "message": "0xdeadbeef... (ABI‑encoded call to QBridgeETH.setLockTimestamp(D, fakeTs))"
-          },
-          "relay_mode": "tampered",
-          "description": "Compromised relay forwards a forged admin message.",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "setLockTimestamp(uint256,uint256)",
-          "params": {
-            "depositId": "D",
-            "timestamp": "block.timestamp - 1000"
-          },
-          "description": "Admin‑only function executed via the tampered relay, overwriting lockTimestamp.",
-          "step": 3
-        },
-        {
-          "chain": "source",
-          "contract": "QBridgeETH",
-          "function": "refund(uint256)",
-          "params": {
-            "depositId": "D"
-          },
-          "description": "User calls refund; the timeout check passes because lockTimestamp was manipulated.",
-          "step": 4
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User locks native ETH, creating a unique depositId D."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Compromised relay forwards a forged admin message."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Admin‑only function executed via the tampered relay, overwriting lockTimestamp."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "User calls refund; the timeout check passes because lockTimestamp was manipulated."
-        }
-      ],
-      "retrieved_exploits": [
-        "polynetwork_20210810",
-        "gempad_20240419"
       ]
     }
   ]

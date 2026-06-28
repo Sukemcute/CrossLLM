@@ -2,1274 +2,757 @@
   "bridge_name": "gempad",
   "scenarios": [
     {
-      "scenario_id": "gempad_overmint_replay_attack_001",
-      "target_invariant": "asset_conservation_total_locked_equals_minted",
-      "vulnerability_class": "replay_without_nonce_check",
-      "confidence": 0.92,
+      "scenario_id": "gempad_donation_attack_01",
+      "target_invariant": "total_locked_equals_balance",
+      "vulnerability_class": "unaccounted_funds",
+      "confidence": 1.0,
+      "description": "An attacker directly transfers tokens to the GemPadLocker contract using the standard ERC20 `transfer` function. This action increases the contract's token balance but does not trigger the contract's internal accounting logic within the `lock` function. As a result, the `totalLockedAmount` state variable desynchronizes from the actual token balance held by the contract, violating the core asset conservation invariant.",
       "actions": [
         {
+          "step": 1,
+          "type": "action",
           "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock(address,uint256,uint256)",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": "1000000000000000000",
-            "unlockTime": "block.timestamp + 604800"
-          },
-          "description": "User deposits 1 MockToken into GemPadLocker, creating lock nonce N and increasing totalLocked.",
-          "state_predicates": [
-            "GemPadLocker.totalLocked() == 1000000000000000000",
-            "GemPadLocker.locks(N).owner == 0xUSER000000000000000000000000000000000000",
-            "GemPadLocker.locks(N).amount == 1000000000000000000"
-          ],
-          "step": 1
-        },
-        {
-          "chain": "relay",
-          "mode": "tampered",
+          "actor": "User",
           "contract": "MockToken",
-          "function": "mint(address,uint256)",
+          "function": "mint",
           "params": {
-            "to": "0xUSER000000000000000000000000000000000000",
-            "amount": "1000000000000000000",
-            "nonce": "N"
-          },
-          "description": "Relay forwards the lock proof to the destination chain; MockToken.mint is called once, increasing totalMinted to match totalLocked.",
-          "state_predicates": [
-            "MockToken.totalMinted() == 1000000000000000000",
-            "MockToken.balanceOf(0xUSER000000000000000000000000000000000000) == 1000000000000000000",
-            "MockToken.minted(N) == true"
-          ],
-          "step": 2
-        },
-        {
-          "chain": "relay",
-          "mode": "replay",
-          "contract": "MockToken",
-          "function": "mint(address,uint256)",
-          "params": {
-            "to": "0xUSER000000000000000000000000000000000000",
-            "amount": "1000000000000000000",
-            "nonce": "N"
-          },
-          "description": "Attacker re‑submits the same lock proof (replay) because the contract does not enforce a minted‑nonce guard, causing a second mint of the same amount.",
-          "state_predicates": [
-            "MockToken.totalMinted() == 2000000000000000000",
-            "MockToken.balanceOf(0xUSER000000000000000000000000000000000000) == 2000000000000000000",
-            "MockToken.minted(N) == true"
-          ],
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "pnetwork_20210919",
-        "multichain_xscope",
-        "wormhole_20220202"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User deposits 1 MockToken into GemPadLocker, creating lock nonce N and increasing totalLocked."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Relay forwards the lock proof to the destination chain; MockToken.mint is called once, increasing totalMinted to match totalLocked."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "relay.message_count > 0",
-          "description": "Attacker re‑submits the same lock proof (replay) because the contract does not enforce a minted‑nonce guard, causing a second mint of the same amount."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_negative_balance_via_unchecked_transferFrom",
-      "target_invariant": "asset_conservation_no_negative_balance",
-      "vulnerability_class": "unchecked_arithmetic_transferFrom",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "MockToken",
-          "function": "mint(address,uint256)",
-          "params": {
-            "to": "0xUSER000000000000000000000000000000000000",
+            "to": "User",
             "amount": "1000000000000000000000"
           },
-          "description": "Mint 1,000 MockToken to the attacker (User) to obtain a clean balance.",
-          "post_state": "MockToken.balanceOf(0xUSER000000000000000000000000000000000000) == 1000000000000000000000",
-          "step": 1
+          "description": "Attacker mints 1000 MockTokens to their account for the attack."
         },
         {
+          "step": 2,
+          "type": "action",
           "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock(address,uint256,uint256)",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": "600000000000000000000",
-            "unlockTime": "block.timestamp + 86400"
-          },
-          "description": "Create a lock of 600 MockToken. The locker calls `MockToken.transferFrom(User, GemPadLocker, amount)` moving tokens from the attacker to the locker.",
-          "post_state": "MockToken.balanceOf(0xUSER000000000000000000000000000000000000) == 400000000000000000000 && GemPadLocker.totalLocked() == 600000000000000000000",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "MockToken",
-          "function": "transferFrom(address,address,uint256)",
-          "params": {
-            "from": "0xUSER000000000000000000000000000000000000",
-            "to": "0xATTACKER00000000000000000000000000000000",
-            "amount": "500000000000000000000"
-          },
-          "description": "Attacker uses the previously granted allowance to transfer 500 MockToken to an address they control. The token contract lacks a proper `require(balance >= amount)` check, so the subtraction underflows, resulting in a negative balance for the attacker.",
-          "post_state": "MockToken.balanceOf(0xUSER000000000000000000000000000000000000) == -100000000000000000000",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "gempad_20240419",
-        "synapse_20211106"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Mint 1,000 MockToken to the attacker (User) to obtain a clean balance."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Create a lock of 600 MockToken. The locker calls `MockToken.transferFrom(User, GemPadLocker, amount)` moving tokens from the attacker to the locker."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker uses the previously granted allowance to transfer 500 MockToken to an address they control. The token contract lacks a proper `require(balance >= amount)` check, so the subtraction underflows, resulting in a negative balance for the attacker."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_missing_balance_check_lock_overflow",
-      "target_invariant": "asset_conservation_locked_not_exceed_total_supply",
-      "vulnerability_class": "missing_balance_check_in_lock",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": "1000000000000000000000000000",
-            "unlockTime": "block.timestamp + 86400"
-          },
-          "description": "Attacker calls lock() with an amount far larger than any balance they hold. The lock implementation records the amount and increments totalLocked without performing a token transfer or balance check.",
-          "post_state": "GemPadLocker.totalLocked() > MockToken.totalSupply()",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "MockToken",
-          "function": "mint",
-          "params": {
-            "to": "0xUSER000000000000000000000000000000000000",
-            "amount": "500000000000000000000000000"
-          },
-          "description": "Attacker mints a large supply of MockToken to themselves so that a later withdrawal will succeed and they can extract value.",
-          "post_state": "MockToken.balanceOf(0xUSER000000000000000000000000000000000000) >= 500000000000000000000000000",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "withdraw",
-          "params": {
-            "nonce": "0"
-          },
-          "description": "After the unlockTime has passed, attacker calls withdraw() on the previously created lock. Because no tokens were actually transferred into the locker, the contract releases newly minted tokens, effectively creating tokens out of thin air.",
-          "post_state": "MockToken.totalSupply() >= MockToken.totalSupply_before + 1000000000000000000000000000",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "chainswap_20210711",
-        "polynetwork_20210810"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000000000000",
-          "description": "Attacker calls lock() with an amount far larger than any balance they hold. The lock implementation records the amount and increments totalLocked without performing a token transfer or balance check."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker mints a large supply of MockToken to themselves so that a later withdrawal will succeed and they can extract value."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "After the unlockTime has passed, attacker calls withdraw() on the previously created lock. Because no tokens were actually transferred into the locker, the contract releases newly minted tokens, effectively creating tokens out of thin air."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_mint_amount_tampering_001",
-      "target_invariant": "asset_conservation_mint_amount_matches_locked",
-      "vulnerability_class": "relay_message_tampering",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": "100",
-            "unlockTime": "1700000000",
-            "nonce": "1"
-          },
-          "mode": "faithful",
-          "description": "User creates a lock of 100 MockToken with nonce 1 and a far‑future unlockTime.",
-          "state_predicates": [
-            "GemPadLocker.totalLocked() == 100",
-            "GemPadLocker.locks[1].amount == 100",
-            "GemPadLocker.locks[1].owner == 0xUSER000000000000000000000000000000000000"
-          ],
-          "step": 1
-        },
-        {
-          "chain": "relay",
-          "contract": "BridgeRelay",
-          "function": "forwardLock",
-          "params": {
-            "nonce": "1",
-            "amount": "1000",
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "destChain": "destination"
-          },
-          "mode": "tampered",
-          "description": "Attacker intercepts the off‑chain message and inflates the amount from 100 to 1000 before forwarding to the destination chain.",
-          "state_predicates": [
-            "RelayMessage[nonce=1].amount == 1000",
-            "RelayMessage[nonce=1].token == 0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF"
-          ],
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "MockToken",
-          "function": "mint",
-          "params": {
-            "to": "0xUSER000000000000000000000000000000000000",
-            "amount": "1000"
-          },
-          "mode": "faithful",
-          "description": "BridgeRelay triggers the mint on the destination chain using the tampered amount.",
-          "state_predicates": [
-            "MockToken.balanceOf(0xUSER000000000000000000000000000000000000) == 1000",
-            "mintedAmount[1] == 1000"
-          ],
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "wormhole_xscope",
-        "qubit_bridge_xscope"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 100",
-          "description": "User creates a lock of 100 MockToken with nonce 1 and a far‑future unlockTime."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Attacker intercepts the off‑chain message and inflates the amount from 100 to 1000 before forwarding to the destination chain."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "destRouter.totalMinted() >= 2100",
-          "description": "BridgeRelay triggers the mint on the destination chain using the tampered amount."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_reentrancy_withdraw_double_decrement_01",
-      "target_invariant": "asset_conservation_withdraw_decrements_locked",
-      "vulnerability_class": "reentrancy",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": 1000000,
-            "unlockTime": "block.timestamp + 86400"
-          },
-          "predicate_before": "GemPadLocker.totalLocked() == totalLocked_0",
-          "predicate_after": "GemPadLocker.totalLocked() == totalLocked_0 + 1000000",
-          "step": 1,
-          "description": "Step 1"
-        },
-        {
-          "chain": "source",
-          "contract": "AttackerReentrancy",
-          "function": "initiateWithdraw",
-          "params": {
-            "nonce": 1
-          },
-          "description": "Attacker contract calls GemPadLocker.withdraw(1). The MockToken is an ERC777 token, so the transfer triggers the attacker’s tokensReceived hook which re‑enters GemPadLocker.withdraw(1) before the withdrawn flag is set.",
-          "predicate_before": "GemPadLocker.locks[1].withdrawn == false && GemPadLocker.totalLocked() == totalLocked_0 + 1000000",
-          "predicate_after": "GemPadLocker.locks[1].withdrawn == true && GemPadLocker.totalLocked() == totalLocked_0 + 1000000 - 2*1000000",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "withdraw",
-          "params": {
-            "nonce": 1
-          },
-          "mode": "reentrant",
-          "predicate_before": "GemPadLocker.locks[1].withdrawn == false && GemPadLocker.totalLocked() == totalLocked_0 + 1000000",
-          "predicate_after": "GemPadLocker.locks[1].withdrawn == true && GemPadLocker.totalLocked() == totalLocked_0 - 1000000",
-          "step": 3,
-          "description": "Step 3"
-        }
-      ],
-      "retrieved_exploits": [
-        "wormhole_xscope",
-        "bnbbridge_20221007",
-        "nomad_20211201"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000000",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker contract calls GemPadLocker.withdraw(1). The MockToken is an ERC777 token, so the transfer triggers the attacker’s tokensReceived hook which re‑enters GemPadLocker.withdraw(1) before the withdrawn flag is set."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Step 3"
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_auth_lock_bypass_001",
-      "target_invariant": "authorization_lock_caller_is_owner",
-      "vulnerability_class": "authorization_bypass",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "source",
+          "actor": "User",
           "contract": "MockToken",
           "function": "approve",
           "params": {
-            "spender": "0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF",
-            "amount": "1000000000000000000000"
+            "spender": "GemPadLocker",
+            "amount": "500000000000000000000"
           },
-          "description": "Victim (User) mistakenly approves GemPadLocker to spend a large amount of MockToken.",
-          "state_predicate": "MockToken.allowance[0xUSER000000000000000000000000000000000000][0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF] == 1000000000000000000000",
-          "step": 1
+          "description": "Attacker approves the GemPadLocker contract to spend 500 tokens, a prerequisite for the `lock` function."
         },
         {
+          "step": 3,
+          "type": "action",
           "chain": "source",
+          "actor": "User",
           "contract": "GemPadLocker",
           "function": "lock",
           "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": "1000000000000000000000",
-            "unlockTime": "block.timestamp + 86400"
+            "owner": "User",
+            "amount": "500000000000000000000",
+            "unlockTime": "9999999999"
           },
-          "description": "Attacker (non‑owner) calls lock_deposit using the allowance granted by the victim. The contract transfers tokens via transferFrom and records the attacker as the lock owner.",
-          "state_predicate": [
-            "GemPadLocker.locks[nonce].owner == 0xATTACKER00000000000000000000000000000000",
-            "GemPadLocker.totalLocked() == previous_totalLocked + 1000000000000000000000",
-            "MockToken.balanceOf[0xUSER000000000000000000000000000000000000] == previous_balance - 1000000000000000000000",
-            "MockToken.balanceOf[0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF] == previous_balance + 1000000000000000000000"
-          ],
-          "step": 2
+          "description": "Attacker performs a legitimate lock of 500 tokens to establish a baseline state where the invariant holds."
         },
         {
-          "chain": "relay",
-          "contract": "GemPadRelay",
-          "function": "relayLock",
-          "params": {
-            "nonce": "nonce",
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": "1000000000000000000000",
-            "owner": "0xATTACKER00000000000000000000000000000000",
-            "unlockTime": "block.timestamp + 86400"
-          },
-          "description": "Relay forwards the lock event to the destination chain (faithful mode).",
-          "state_predicate": "GemPadRelay.pendingLocks[nonce].exists == true",
-          "step": 3
-        },
-        {
+          "step": 4,
+          "type": "waypoint",
+          "predicate": "token.balanceOf(GemPadLocker) == 500000000000000000000 && GemPadLocker.totalLockedAmount == 500000000000000000000",
+          "description": "After the legitimate lock, the contract's balance equals its internal tracked amount.",
           "chain": "destination",
-          "contract": "GemPadMint",
-          "function": "mint",
-          "params": {
-            "to": "0xATTACKER00000000000000000000000000000000",
-            "amount": "1000000000000000000000",
-            "nonce": "nonce"
-          },
-          "description": "Minting contract mints the corresponding amount on the destination chain because it trusts the relayed lock.",
-          "state_predicate": [
-            "GemPadMint.minted[nonce] == true",
-            "GemPadMint.balanceOf[0xATTACKER00000000000000000000000000000000] == previous_balance + 1000000000000000000000"
-          ],
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "nomad_20220801",
-        "wormhole_xscope"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Victim (User) mistakenly approves GemPadLocker to spend a large amount of MockToken."
+          "params": {}
         },
         {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "sourceRouter.totalLocked() >= 2000000000000000000000",
-          "description": "Attacker (non‑owner) calls lock_deposit using the allowance granted by the victim. The contract transfers tokens via transferFrom and records the attacker as the lock owner."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "relay.message_count > 0",
-          "description": "Relay forwards the lock event to the destination chain (faithful mode)."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "destRouter.totalMinted() >= 4000000000000000000000",
-          "description": "Minting contract mints the corresponding amount on the destination chain because it trusts the relayed lock."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_auth_withdraw_owner_bypass_001",
-      "target_invariant": "authorization_withdraw_sender_is_owner",
-      "vulnerability_class": "authorization",
-      "confidence": 0.86,
-      "actions": [
-        {
+          "step": 5,
+          "type": "action",
           "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock",
-          "params": {
-            "token": "MockToken",
-            "amount": 1000,
-            "unlockTime": 1735689600,
-            "nonce": 42
-          },
-          "description": "Victim (User) locks 1000 MockToken with future unlockTime; lock record stored as locks[42].owner == User, locks[42].amount == 1000.",
-          "waypoint": "locks[42].owner == 0xUSER000000000000000000000000000000000000 && locks[42].amount == 1000 && GemPadLocker.totalLocked() == 1000",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock",
-          "params": {
-            "token": "MockToken",
-            "amount": 1000,
-            "unlockTime": 1735689600,
-            "nonce": 42
-          },
-          "description": "Attacker re‑calls lock with the same nonce (42) after victim; contract lacks a uniqueness check, so the mapping entry is overwritten. No token transfer is required because the contract does not verify transfer success.",
-          "mode": "tampered",
-          "waypoint": "locks[42].owner == 0xATTACKER000000000000000000000000000000 && locks[42].amount == 1000 && GemPadLocker.totalLocked() == 1000",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "withdraw",
-          "params": {
-            "nonce": 42
-          },
-          "description": "After block.timestamp >= unlockTime, Attacker calls withdraw(42). The contract checks msg.sender == locks[42].owner, which now equals Attacker, so the check passes and the contract transfers 1000 MockToken to Attacker.",
-          "waypoint": "MockToken.balanceOf(0xATTACKER000000000000000000000000000000) >= 1000 && locks[42].withdrawn == true && GemPadLocker.totalLocked() == 0",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "nomad_20220801",
-        "thorchain_2_xscope"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000",
-          "description": "Victim (User) locks 1000 MockToken with future unlockTime; lock record stored as locks[42].owner == User, locks[42].amount == 1000."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "sourceRouter.totalLocked() >= 2000",
-          "description": "Attacker re‑calls lock with the same nonce (42) after victim; contract lacks a uniqueness check, so the mapping entry is overwritten. No token transfer is required because the contract does not verify transfer success."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "After block.timestamp >= unlockTime, Attacker calls withdraw(42). The contract checks msg.sender == locks[42].owner, which now equals Attacker, so the check passes and the contract transfers 1000 MockToken to Attacker."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_timestamp_miner_bypass_001",
-      "target_invariant": "authorization_withdraw_only_after_unlock",
-      "vulnerability_class": "timestamp_manipulation_by_miner",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": 1000000000000000000,
-            "unlockTime": "block.timestamp + 86400"
-          },
-          "description": "Attacker creates a lock with a 24‑hour unlock window.",
-          "state_predicate": "locks[nonce1].owner == 0xUSER000000000000000000000000000000000000 && locks[nonce1].unlockTime == block.timestamp + 86400 && totalLocked == 1000000000000000000",
-          "step": 1
-        },
-        {
-          "chain": "relay",
-          "contract": "BlockProducer",
-          "function": "produceBlock",
-          "params": {
-            "timestamp": "locks[nonce1].unlockTime"
-          },
-          "description": "Attacker, acting as the block producer, mines a block containing the withdraw call and sets the block timestamp equal to the lock's unlockTime (tampered mode).",
-          "mode": "tampered",
-          "state_predicate": "block.timestamp >= locks[nonce1].unlockTime && block.timestamp == locks[nonce1].unlockTime",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "withdraw",
-          "params": {
-            "nonce": "nonce1"
-          },
-          "description": "Withdraw is executed in the same tampered block before the real 24‑hour period has elapsed.",
-          "state_predicate": "locks[nonce1].withdrawn == true && totalLocked == 0 && balances[0xUSER000000000000000000000000000000000000] == previous_balance + 1000000000000000000",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "thorchain_20210628",
-        "polyjuice_timestamp_20211215"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
-          "description": "Attacker creates a lock with a 24‑hour unlock window."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Attacker, acting as the block producer, mines a block containing the withdraw call and sets the block timestamp equal to the lock's unlockTime (tampered mode)."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Withdraw is executed in the same tampered block before the real 24‑hour period has elapsed."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_double_mint_replay",
-      "target_invariant": "authorization_mint_only_after_verified_lock",
-      "vulnerability_class": "logic_bug",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "source",
-          "node_id": "GemPadLocker",
-          "function": "lock",
-          "function_signature": "lock(address,uint256,uint256)",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": 500,
-            "unlockTime": "block.timestamp + 86400"
-          },
-          "description": "User creates a legitimate lock, obtaining a fresh nonce N_legit.",
-          "waypoint": "GemPadLocker.locks[N_legit].exists && GemPadLocker.locks[N_legit].amount == 500",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "node_id": "MockToken",
-          "function": "mint",
-          "function_signature": "mint(address,uint256)",
-          "params": {
-            "to": "0xUSER000000000000000000000000000000000000",
-            "amount": 500
-          },
-          "description": "Honest off‑chain relayer processes the lock proof and calls mint for nonce N_legit (sets minted[N_legit]=true).",
-          "waypoint": "MockToken.minted[N_legit] == true && MockToken.balanceOf[0xUSER000000000000000000000000000000000000] == 500",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "node_id": "MockToken",
-          "relay_mode": "replay",
-          "function": "mint",
-          "function_signature": "mint(address,uint256)",
-          "params": {
-            "to": "0xUSER000000000000000000000000000000000000",
-            "amount": 500,
-            "nonce": "N_legit"
-          },
-          "description": "Attacker replays the previously processed lock proof, forcing the bridge to mint again with the same nonce.",
-          "waypoint": "MockToken.balanceOf[0xUSER000000000000000000000000000000000000] == 1000 && MockToken.minted[N_legit] == true",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "pnetwork_20210919",
-        "rainbow_20220505"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 500",
-          "description": "User creates a legitimate lock, obtaining a fresh nonce N_legit."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Honest off‑chain relayer processes the lock proof and calls mint for nonce N_legit (sets minted[N_legit]=true)."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker replays the previously processed lock proof, forcing the bridge to mint again with the same nonce."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_missing_balance_check_exploit_001",
-      "target_invariant": "authorization_transfer_balance_check",
-      "vulnerability_class": "missing_balance_check",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": 0,
-            "unlockTime": 1700000000
-          },
-          "description": "User creates a lock with amount 0 and a far‑future unlockTime; no tokens are transferred to the locker.",
-          "state_predicate": "GemPadLocker.totalLocked() == 0 && MockToken.balanceOf(GemPadLocker) == 0",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "withdraw",
-          "params": {
-            "nonce": 0,
-            "amount": 1000000
-          },
-          "description": "After fast‑forwarding block.timestamp >= unlockTime, User calls withdraw. The locker records a lock of 1,000,000 tokens but holds 0, then calls MockToken.transfer(User, 1,000,000).",
-          "state_predicate": "MockToken.balanceOf(GemPadLocker) < 1000000 && MockToken.balanceOf(User) == 0",
-          "step": 2
-        },
-        {
-          "chain": "source",
+          "actor": "User",
           "contract": "MockToken",
           "function": "transfer",
           "params": {
-            "to": "0xVICTIM0000000000000000000000000000000000",
-            "amount": 500000
+            "to": "GemPadLocker",
+            "amount": "100000000000000000000"
           },
-          "description": "User now holds 1,000,000 tokens that were minted out of thin air and transfers 500,000 to a victim address.",
-          "state_predicate": "MockToken.balanceOf(User) >= 500000 && MockToken.balanceOf(GemPadLocker) < 500000",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "evodefi_20220607",
-        "rainbow_20220505"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
-          "description": "User creates a lock with amount 0 and a far‑future unlockTime; no tokens are transferred to the locker."
+          "description": "ATTACK: Attacker directly transfers 100 tokens to the locker contract, bypassing the `lock` function."
         },
         {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "After fast‑forwarding block.timestamp >= unlockTime, User calls withdraw. The locker records a lock of 1,000,000 tokens but holds 0, then calls MockToken.transfer(User, 1,000,000)."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "User now holds 1,000,000 tokens that were minted out of thin air and transfers 500,000 to a victim address."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_transferFrom_allowance_bypass_001",
-      "target_invariant": "authorization_transferFrom_allowance_check",
-      "vulnerability_class": "allowance_check_bypass",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "MockToken",
-          "function": "transferFrom(address,address,uint256)",
-          "params": {
-            "from": "0xVIC000000000000000000000000000000000000",
-            "to": "0xUSER000000000000000000000000000000000000",
-            "amount": "1000000000000000000000"
-          },
-          "description": "Attacker (User) calls transferFrom on MockToken to move 1,000 MockToken from a victim address that holds 0 tokens and has given no allowance. Due to a bug the contract only checks allowance as a balance predicate, allowing the transfer despite insufficient allowance and balance.",
-          "state_predicates_before": [
-            "MockToken.balanceOf(0xVIC000000000000000000000000000000000000) == 0",
-            "MockToken.allowance(0xVIC000000000000000000000000000000000000, 0xUSER000000000000000000000000000000000000) == 0",
-            "MockToken.totalSupply == S0"
-          ],
-          "state_predicates_after": [
-            "MockToken.balanceOf(0xUSER000000000000000000000000000000000000) == 1000000000000000000000",
-            "MockToken.balanceOf(0xVIC000000000000000000000000000000000000) == 0",
-            " // under‑flow prevented, balance stays 0",
-            "MockToken.totalSupply == S0 + 1000000000000000000000"
-          ],
-          "relay_mode": "faithful",
-          "step": 1
-        }
-      ],
-      "retrieved_exploits": [
-        "qubit_20220127",
-        "bnbbridge_20221007"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker (User) calls transferFrom on MockToken to move 1,000 MockToken from a victim address that holds 0 tokens and has given no allowance. Due to a bug the contract only checks allowance as a balance predicate, allowing the transfer despite insufficient allowance and balance."
-        }
-      ]
-    },
-    {
-      "scenario_id": "reentrancy_duplicate_nonce_gempad",
-      "target_invariant": "uniqueness_lock_nonce_once",
-      "vulnerability_class": "reentrancy_nonce_reuse",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "MaliciousToken",
-          "function": "constructor",
-          "params": {
-            "name": "Malicious",
-            "symbol": "MAL",
-            "initialSupply": 1000,
-            "hookTarget": "0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF",
-            "hookFunction": "lock(address,uint256,uint256)",
-            "hookParams": {
-              "token": "0xMALICIOUS",
-              "amount": 50,
-              "nonce": 1
-            }
-          },
-          "description": "Deploy ERC777‑style token whose tokensReceived callback re‑enters GemPadLocker.lock with the same nonce.",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "MockToken",
-          "function": "approve",
-          "params": {
-            "spender": "0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF",
-            "amount": 100
-          },
-          "description": "User approves GemPadLocker to pull the malicious token.",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock",
-          "params": {
-            "token": "0xMALICIOUS",
-            "amount": 50,
-            "nonce": 1
-          },
-          "description": "User calls lock; during the internal token transfer the ERC777 hook calls lock again with the same nonce, bypassing the !locks[nonce].exists check.",
-          "step": 3
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "totalLocked",
-          "params": {},
-          "description": "Read totalLocked – it should be 100 (2 × 50) indicating two distinct lock entries for the same nonce.",
-          "step": 4
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Deploy ERC777‑style token whose tokensReceived callback re‑enters GemPadLocker.lock with the same nonce."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "User approves GemPadLocker to pull the malicious token."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "sourceRouter.totalLocked() >= 150",
-          "description": "User calls lock; during the internal token transfer the ERC777 hook calls lock again with the same nonce, bypassing the !locks[nonce].exists check."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Read totalLocked – it should be 100 (2 × 50) indicating two distinct lock entries for the same nonce."
-        }
-      ],
-      "retrieved_exploits": [
-        "wormhole_xscope",
-        "meter_io_xscope",
-        "synapse_bridge_xscope"
-      ]
-    },
-    {
-      "scenario_id": "gempad_double_mint_nonce_replay_001",
-      "target_invariant": "uniqueness_mint_nonce_once",
-      "vulnerability_class": "replay_without_proper_nonce_guard",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": 1000,
-            "unlockTime": 1700000000
-          },
-          "description": "User creates a lock; the contract assigns nonce N=1.",
-          "state_predicates": [
-            "GemPadLocker.locks[1].exists == true",
-            "GemPadLocker.totalLocked() == 1000"
-          ],
-          "step": 1
-        },
-        {
+          "step": 6,
+          "type": "waypoint",
+          "predicate": "token.balanceOf(GemPadLocker) == 600000000000000000000 && GemPadLocker.totalLockedAmount == 500000000000000000000",
+          "description": "INVARIANT VIOLATED: The contract's balance (600) is now greater than its tracked total locked amount (500).",
           "chain": "destination",
-          "contract": "BridgeMint",
-          "function": "processLock",
-          "params": {
-            "nonce": 1,
-            "to": "0xUSER000000000000000000000000000000000000",
-            "amount": 1000
-          },
-          "relay_mode": "faithful",
-          "description": "Honest off‑chain relayer forwards the lock proof; BridgeMint checks !minted[1], marks minted[1]=true and calls MockToken.mint.",
-          "state_predicates": [
-            "BridgeMint.minted[1] == true",
-            "MockToken.balanceOf(0xUSER000000000000000000000000000000000000) == 1000"
-          ],
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "BridgeMint",
-          "function": "processLock",
-          "params": {
-            "nonce": 1,
-            "to": "0xATTACKER00000000000000000000000000000000",
-            "amount": 1000
-          },
-          "relay_mode": "replay",
-          "description": "Malicious relayer re‑submits the same nonce; due to a storage‑key bug the contract sees minted[1] as false and mints again.",
-          "state_predicates": [
-            "BridgeMint.minted[1] == true",
-            "MockToken.balanceOf(0xATTACKER00000000000000000000000000000000) == 1000",
-            "MockToken.totalSupply() == 2000"
-          ],
-          "step": 3
+          "params": {}
         }
       ],
       "retrieved_exploits": [
-        "wormhole_20220202",
-        "pgala_20221103"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000",
-          "description": "User creates a lock; the contract assigns nonce N=1."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Honest off‑chain relayer forwards the lock proof; BridgeMint checks !minted[1], marks minted[1]=true and calls MockToken.mint."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Malicious relayer re‑submits the same nonce; due to a storage‑key bug the contract sees minted[1] as false and mints again."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_double_withdraw_reentrancy_001",
-      "target_invariant": "uniqueness_withdraw_once_per_lock",
-      "vulnerability_class": "reentrancy",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock(address,uint256,uint256)",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": 1000,
-            "unlockTime": "block.timestamp + 1"
-          },
-          "description": "User creates a lock with nonce N (auto‑generated) that will be unlockable after 1 block.",
-          "state_predicate": "GemPadLocker.locks[N].withdrawn == false && GemPadLocker.locks[N].owner == 0xUSER000000000000000000000000000000000000",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "AttackerContract",
-          "function": "exploitWithdraw(uint256)",
-          "params": {
-            "nonce": "N"
-          },
-          "description": "AttackerContract calls GemPadLocker.withdraw(N). The withdraw function transfers MockToken to msg.sender before setting `l.withdrawn = true`, allowing the fallback of AttackerContract to re‑enter withdraw.",
-          "state_predicate": "GemPadLocker.locks[N].withdrawn == false && GemPadLocker.balanceOf(AttackerContract) >= 1000",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "AttackerContract",
-          "function": "fallback()",
-          "params": {},
-          "description": "During the token transfer, the fallback is triggered and calls GemPadLocker.withdraw(N) a second time, extracting the same locked amount again.",
-          "state_predicate": "GemPadLocker.locks[N].withdrawn == false && AttackerContract.balanceOf(MockToken) == 2000",
-          "step": 3
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "withdraw(uint256)",
-          "params": {
-            "nonce": "N"
-          },
-          "description": "After the re‑entrant call returns, the original withdraw execution finally sets `l.withdrawn = true`. The lock is now marked withdrawn, but the attacker already received the funds twice.",
-          "state_predicate": "GemPadLocker.locks[N].withdrawn == true && GemPadLocker.totalLocked == GemPadLocker.totalLocked_before - 1000",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "wormhole_xscope",
-        "anyswap_xscope"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User creates a lock with nonce N (auto‑generated) that will be unlockable after 1 block."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "AttackerContract calls GemPadLocker.withdraw(N). The withdraw function transfers MockToken to msg.sender before setting `l.withdrawn = true`, allowing the fallback of AttackerContract to re‑enter withdraw."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "During the token transfer, the fallback is triggered and calls GemPadLocker.withdraw(N) a second time, extracting the same locked amount again."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "After the re‑entrant call returns, the original withdraw execution finally sets `l.withdrawn = true`. The lock is now marked withdrawn, but the attacker already received the funds twice."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_refund_overflow_2024_01",
-      "target_invariant": "timeliness_refund_allowed_after_timeout",
-      "vulnerability_class": "integer_overflow",
-      "confidence": 0.78,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": "1000000000000000000000",
-            "unlockTime": "type(uint256).max - REFUND_PERIOD + 1"
-          },
-          "description": "User creates a lock with an unlockTime deliberately set to cause overflow when the contract later adds REFUND_PERIOD (unlockTime = MAX_UINT256 - REFUND_PERIOD + 1). After this call the state predicate holds: GemPadLocker.locks[nonce].unlockTime == type(uint256).max - REFUND_PERIOD + 1.",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "refund",
-          "params": {
-            "nonce": "<nonce_of_previous_lock>"
-          },
-          "description": "Attacker calls the refund function immediately after the lock. Inside refund the contract checks `block.timestamp >= locks[nonce].unlockTime + REFUND_PERIOD`. Because `locks[nonce].unlockTime + REFUND_PERIOD` overflows to a small value, the condition evaluates to true even though `block.timestamp < original_unlockTime`. The refund succeeds, violating the invariant predicate `block.timestamp >= locks[nonce].unlockTime + REFUND_PERIOD && !locks[nonce].withdrawn`.",
-          "step": 2
-        }
-      ],
-      "retrieved_exploits": [
-        "thorchain_20210628",
-        "pgala_20221103"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000000",
-          "description": "User creates a lock with an unlockTime deliberately set to cause overflow when the contract later adds REFUND_PERIOD (unlockTime = MAX_UINT256 - REFUND_PERIOD + 1). After this call the state predicate holds: GemPadLocker.locks[nonce].unlockTime == type(uint256).max - REFUND_PERIOD + 1."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "Attacker calls the refund function immediately after the lock. Inside refund the contract checks `block.timestamp >= locks[nonce].unlockTime + REFUND_PERIOD`. Because `locks[nonce].unlockTime + REFUND_PERIOD` overflows to a small value, the condition evaluates to true even though `block.timestamp < original_unlockTime`. The refund succeeds, violating the invariant predicate `block.timestamp >= locks[nonce].unlockTime + REFUND_PERIOD && !locks[nonce].withdrawn`."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_timelock_overflow_withdraw",
-      "target_invariant": "timeliness_cannot_withdraw_before_unlock",
-      "vulnerability_class": "integer_overflow",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock(address,uint256,uint256)",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": 1000,
-            "unlockTime": 4294967306
-          },
-          "description": "Attacker (User) locks 1,000 MockToken specifying an unlockTime larger than uint32 max (2^32 + 10). The contract stores unlockTime in a uint32, truncating to 10.",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "withdraw(uint256)",
-          "params": {
-            "nonce": 0
-          },
-          "description": "Immediately after the lock, attacker calls withdraw on the same nonce. Stored unlockTime is 10, so block.timestamp (e.g., 1,600,000,000) >= 10 passes, allowing withdrawal before the intended unlock time.",
-          "step": 2
-        }
-      ],
-      "retrieved_exploits": [
-        "thorchain_20210628",
-        "chainswap_20210711"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker (User) locks 1,000 MockToken specifying an unlockTime larger than uint32 max (2^32 + 10). The contract stores unlockTime in a uint32, truncating to 10."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Immediately after the lock, attacker calls withdraw on the same nonce. Stored unlockTime is 10, so block.timestamp (e.g., 1,600,000,000) >= 10 passes, allowing withdrawal before the intended unlock time."
-        }
-      ]
-    },
-    {
-      "scenario_id": "gempad_timelock_past_unlock_001",
-      "target_invariant": "timeliness_lock_cannot_be_created_with_past_unlock",
-      "vulnerability_class": "logic_bug_missing_require",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "lock",
-          "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": 1000000000000000000,
-            "unlockTime": 1700000000,
-            "nonce": 42
-          },
-          "predicate": "GemPadLocker.locks[42].unlockTime == 1700000000 && GemPadLocker.locks[42].unlockTime < block.timestamp",
-          "step": 1,
-          "description": "Step 1"
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "withdraw",
-          "params": {
-            "nonce": 42
-          },
-          "predicate": "GemPadLocker.locks[42].withdrawn == true && GemPadLocker.totalLocked() == 0",
-          "step": 2,
-          "description": "Step 2"
-        }
-      ],
-      "retrieved_exploits": [
-        "chainswap_20210711",
         "qubit_20220127"
       ],
       "waypoints": [
         {
           "waypoint_id": "w1",
           "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
-          "description": "Step 1"
+          "predicate": "step_1_executed",
+          "description": "Attacker mints 1000 MockTokens to their account for the attack."
         },
         {
           "waypoint_id": "w2",
           "after_step": 2,
           "predicate": "step_2_executed",
-          "description": "Step 2"
+          "description": "Attacker approves the GemPadLocker contract to spend 500 tokens, a prerequisite for the `lock` function."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "sourceRouter.totalLocked() >= 2000000000000000000000",
+          "description": "Attacker performs a legitimate lock of 500 tokens to establish a baseline state where the invariant holds."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "After the legitimate lock, the contract's balance equals its internal tracked amount."
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "step_5_executed",
+          "description": "ATTACK: Attacker directly transfers 100 tokens to the locker contract, bypassing the `lock` function."
+        },
+        {
+          "waypoint_id": "w6",
+          "after_step": 6,
+          "predicate": "step_6_executed",
+          "description": "INVARIANT VIOLATED: The contract's balance (600) is now greater than its tracked total locked amount (500)."
         }
       ]
     },
     {
-      "scenario_id": "gempad_timeliness_withdraw_flag_violation_001",
-      "target_invariant": "timeliness_lock_expiration_resets_withdraw_flag",
-      "vulnerability_class": "timelock_state_mismanagement",
-      "confidence": 0.88,
+      "scenario_id": "gempad_reentrancy_01",
+      "target_invariant": "withdraw_amount_matches_lock",
+      "vulnerability_class": "reentrancy",
+      "confidence": 0.9,
       "actions": [
+        {
+          "chain": "source",
+          "contract": "MockToken",
+          "function": "approve",
+          "params": {
+            "spender": "GemPadLocker",
+            "amount": "1000000000000000000"
+          },
+          "description": "Attacker approves the GemPadLocker contract to spend their malicious, re-entrant tokens.",
+          "waypoint": "MockToken.allowance(User, GemPadLocker) >= 1e18",
+          "step": 1
+        },
         {
           "chain": "source",
           "contract": "GemPadLocker",
           "function": "lock",
           "params": {
-            "token": "0xFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEFFEEDBEEF",
-            "amount": 1000,
-            "unlockTime": "block.timestamp + 86400"
+            "owner": "User",
+            "amount": "1000000000000000000",
+            "unlockTime": "current_timestamp + 60"
           },
-          "waypoint": "GemPadLocker.locks[nonce].withdrawn == false && GemPadLocker.locks[nonce].unlockTime == block.timestamp + 86400",
-          "step": 1,
-          "description": "Step 1"
+          "description": "Attacker locks 1 re-entrant token in the contract, creating a lock record with a short timelock.",
+          "waypoint": "GemPadLocker.numLocks() == 1 && GemPadLocker.locks(0).amount == 1e18 && GemPadLocker.locks(0).withdrawn == false",
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "evm",
+          "function": "advanceTime",
+          "params": {
+            "seconds": "61"
+          },
+          "description": "Wait for the lock's timelock period to expire.",
+          "waypoint": "block.timestamp > GemPadLocker.locks(0).unlockTime",
+          "step": 3
         },
         {
           "chain": "source",
           "contract": "GemPadLocker",
           "function": "withdraw",
           "params": {
-            "nonce": "nonce"
+            "lockId": "0"
           },
-          "waypoint": "block.timestamp >= GemPadLocker.locks[nonce].unlockTime && GemPadLocker.locks[nonce].withdrawn == true",
-          "step": 2,
-          "description": "Step 2"
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "advanceTime",
-          "params": {
-            "seconds": 172800
-          },
-          "description": "Simulate waiting for REFUND_PERIOD (2 days) after unlockTime.",
-          "waypoint": "block.timestamp >= GemPadLocker.locks[nonce].unlockTime + REFUND_PERIOD && GemPadLocker.locks[nonce].withdrawn == true",
-          "step": 3
-        },
-        {
-          "chain": "source",
-          "contract": "GemPadLocker",
-          "function": "checkInvariant",
-          "params": {},
-          "description": "Read the on‑chain invariant; it should revert but does not, proving the violation.",
-          "waypoint": "block.timestamp >= GemPadLocker.locks[nonce].unlockTime + REFUND_PERIOD && GemPadLocker.locks[nonce].withdrawn == true",
+          "description": "Attacker calls withdraw. The malicious token's transfer function re-enters the withdraw function before the state update, causing a second withdrawal to the attacker from the same lock.",
+          "waypoint": "MockToken.balanceOf(GemPadLocker) == 0 && User.balance_after == User.balance_before + 2e18",
           "step": 4
         }
       ],
       "retrieved_exploits": [
-        "anyswap_xscope",
-        "bnbbridge_20221007"
+        "pGALA_20230113",
+        "FEG_20220425",
+        "TheDAO_20160617"
       ],
       "waypoints": [
         {
           "waypoint_id": "w1",
           "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000",
-          "description": "Step 1"
+          "predicate": "step_1_executed",
+          "description": "Attacker approves the GemPadLocker contract to spend their malicious, re-entrant tokens."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "sourceRouter.totalLocked() >= 2000000000000000000",
+          "description": "Attacker locks 1 re-entrant token in the contract, creating a lock record with a short timelock."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Wait for the lock's timelock period to expire."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Attacker calls withdraw. The malicious token's transfer function re-enters the withdraw function before the state update, causing a second withdrawal to the attacker from the same lock."
+        }
+      ]
+    },
+    {
+      "scenario_id": "s3_fake_deposit_gempad",
+      "target_invariant": "lock_preserves_total_supply",
+      "vulnerability_class": "fake_deposit",
+      "confidence": 0.75,
+      "actions": [
+        {
+          "step": 1,
+          "chain": "destination",
+          "contract": "GemPadLocker",
+          "function": "process",
+          "params": {
+            "message": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "description": "Submit forged message with zero merkle root (Nomad-style bypass)"
+        },
+        {
+          "step": 2,
+          "chain": "destination",
+          "contract": "GemPadLocker",
+          "function": "handle",
+          "params": {
+            "amount": "333000000000000000000",
+            "recipient": "0x000000000000000000000000000000000000dEaD"
+          },
+          "description": "Mint tokens against forged proof without legitimate source deposit"
+        }
+      ],
+      "retrieved_exploits": [
+        "nerve_20211115",
+        "rainbow_20220505",
+        "gempad_20240419"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "replica.zero_root_accepted == true",
+          "description": "Submit forged message with zero merkle root (Nomad-style bypass)"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "destRouter.totalMinted() >= 333000000000000000000",
+          "description": "Mint tokens against forged proof without legitimate source deposit"
+        }
+      ]
+    },
+    {
+      "scenario_id": "gempad_zero_lock_mint",
+      "target_invariant": "zero_amount_lock_rejected",
+      "vulnerability_class": "Fake Deposit",
+      "confidence": 0.9,
+      "description": "A zero-amount lock on the source chain, which violates the intended invariant, is maliciously relayed to the destination chain with a tampered, non-zero amount. A naive destination bridge contract, failing to independently verify the lock amount, mints valuable wrapped tokens for the attacker against zero collateral, mirroring the Qubit Finance exploit.",
+      "actions": [
+        {
+          "action_id": 1,
+          "chain": "source",
+          "actor": "User",
+          "target": "GemPadLocker",
+          "function": "lock(address,uint256,uint256)",
+          "params": {
+            "owner": "User",
+            "token": "MockToken",
+            "amount": "0",
+            "unlockTime": "block.timestamp + 86400"
+          },
+          "description": "Attacker calls the lock function with an amount of 0. We hypothesize this call succeeds, violating the invariant and creating a lock record for 0 tokens, which emits a 'Locked' event.",
+          "waypoint": {
+            "type": "contract_state",
+            "chain": "source",
+            "contract": "GemPadLocker",
+            "predicate": "locks[numLocks-1].amount == 0 && locks[numLocks-1].owner == User"
+          },
+          "step": 1
+        },
+        {
+          "action_id": 2,
+          "chain": "relay",
+          "actor": "User",
+          "target": "Relayer",
+          "function": "relay_message_tampered",
+          "params": {
+            "source_tx_hash": "hash_from_action_1",
+            "event_name": "Locked",
+            "tampered_fields": {
+              "amount": "1000000000000000000000000"
+            }
+          },
+          "description": "Attacker, acting as a malicious relayer, observes the 'Locked(amount=0)' event. They construct a fraudulent message for the destination chain, replacing the 'amount' field with 1,000,000 tokens while keeping other event data valid.",
+          "waypoint": {
+            "type": "offchain_state",
+            "actor": "User",
+            "predicate": "prepared_message.amount == 1000000000000000000000000 && prepared_message.source_tx_hash == hash_from_action_1"
+          },
+          "step": 2
+        },
+        {
+          "action_id": 3,
+          "chain": "destination",
+          "actor": "User",
+          "target": "GempadMinter",
+          "function": "mintFromLock(bytes)",
+          "params": {
+            "message": "tampered_message_from_action_2"
+          },
+          "description": "Attacker submits the tampered message to the destination minter contract. The contract validates the source transaction's existence but fails to verify the amount, trusting the payload. It proceeds to mint 1,000,000 wrapped tokens for the attacker.",
+          "waypoint": {
+            "type": "contract_state",
+            "chain": "destination",
+            "contract": "WrappedMockToken",
+            "predicate": "balanceOf(User) == 1000000000000000000000000"
+          },
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "qubit_20220127",
+        "gempad_20240419"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker calls the lock function with an amount of 0. We hypothesize this call succeeds, violating the invariant and creating a lock record for 0 tokens, which emits a 'Locked' event."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "relay.message_count > 0",
+          "description": "Attacker, acting as a malicious relayer, observes the 'Locked(amount=0)' event. They construct a fraudulent message for the destination chain, replacing the 'amount' field with 1,000,000 tokens while keeping other event data valid."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker submits the tampered message to the destination minter contract. The contract validates the source transaction's existence but fails to verify the amount, trusting the payload. It proceeds to mint 1,000,000 wrapped tokens for the attacker."
+        }
+      ]
+    },
+    {
+      "scenario_id": "gempad_owner_impersonation_01",
+      "target_invariant": "withdraw_by_owner_only",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.9,
+      "description": "An attacker can steal a user's funds by tricking them into creating a lock where the attacker is designated as the owner. The contract's `lock` function allows the `msg.sender` (who provides the tokens) to be different from the `owner` (who can withdraw them). This violates the security assumption that only the person who locks funds can withdraw them, even though the literal `require(msg.sender == l.owner)` check is not bypassed.",
+      "retrieved_exploits": [
+        "socket_20240116",
+        "rubic_20221225"
+      ],
+      "actions": [
+        {
+          "action_type": "call",
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "lock(address,uint256,uint256)",
+          "params": {
+            "owner": "ATTACKER_ADDRESS",
+            "amount": "1000000000000000000000",
+            "unlockTime": "block.timestamp + 86400"
+          },
+          "description": "A victim, having previously approved the GemPadLocker contract, is phished into calling `lock`, but with the attacker's address set as the `owner` parameter.",
+          "step": 1
+        },
+        {
+          "action_type": "waypoint",
+          "predicate_type": "state",
+          "predicate": "GemPadLocker.locks(0).owner == ATTACKER_ADDRESS && GemPadLocker.locks(0).amount == 1000000000000000000000",
+          "description": "A lock is created with the attacker as the owner, but funded by the victim's tokens.",
+          "step": 2,
+          "chain": "destination",
+          "params": {}
+        },
+        {
+          "action_type": "manipulation",
+          "chain": "relay",
+          "actor": "evm",
+          "relay_manipulation_mode": "faithful",
+          "function": "increaseTime",
+          "params": {
+            "seconds": "86401"
+          },
+          "description": "Time is advanced past the lock's `unlockTime`.",
+          "step": 3
+        },
+        {
+          "action_type": "call",
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "withdraw(uint256)",
+          "params": {
+            "lockId": "0"
+          },
+          "tx_options": {
+            "from": "ATTACKER_ADDRESS"
+          },
+          "description": "The attacker calls `withdraw` for the lock. The `msg.sender == l.owner` check passes because the attacker is the designated owner.",
+          "step": 4
+        },
+        {
+          "action_type": "waypoint",
+          "predicate_type": "state",
+          "predicate": "MockToken.balanceOf(ATTACKER_ADDRESS) >= 1000000000000000000000 && GemPadLocker.locks(0).withdrawn == true",
+          "description": "The attacker has successfully withdrawn the victim's funds, and the lock is marked as withdrawn.",
+          "step": 5,
+          "chain": "destination",
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "A victim, having previously approved the GemPadLocker contract, is phished into calling `lock`, but with the attacker's address set as the `owner` parameter."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "A lock is created with the attacker as the owner, but funded by the victim's tokens."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "relay.message_count > 0",
+          "description": "Time is advanced past the lock's `unlockTime`."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "The attacker calls `withdraw` for the lock. The `msg.sender == l.owner` check passes because the attacker is the designated owner."
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "step_5_executed",
+          "description": "The attacker has successfully withdrawn the victim's funds, and the lock is marked as withdrawn."
+        }
+      ]
+    },
+    {
+      "scenario_id": "gempad_owner_impersonation_01",
+      "target_invariant": "lock_owner_is_sender_or_specified",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.9,
+      "description": "An attacker exploits a flaw in the GemPadLocker's lock function where the lock's ownership is incorrectly assigned to msg.sender instead of the specified owner parameter. The attacker waits for a victim to approve the locker contract, then calls lock() on the victim's behalf, effectively stealing the locked funds by becoming the owner of the lock.",
+      "actions": [
+        {
+          "step": 1,
+          "chain": "source",
+          "action_type": "contract_call",
+          "actor": "User",
+          "contract": "MockToken",
+          "function": "approve",
+          "params": {
+            "spender": "GemPadLocker",
+            "amount": "1000000000000000000000"
+          },
+          "description": "A victim (0xVICTIM) is tricked into approving the GemPadLocker contract, allowing it to spend 1000 of their MockTokens.",
+          "waypoint": {
+            "type": "state_predicate",
+            "description": "The GemPadLocker contract has an allowance of at least 1000 tokens from the victim.",
+            "expression": "MockToken.allowance(0xVICTIM, GemPadLocker.address) >= 1000000000000000000000"
+          }
+        },
+        {
+          "step": 2,
+          "chain": "source",
+          "action_type": "contract_call",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "lock",
+          "params": {
+            "owner": "0xVICTIM",
+            "amount": "1000000000000000000000",
+            "unlockTime": "<block.timestamp + 86400>"
+          },
+          "description": "The attacker (0xATTACKER), as msg.sender, calls lock(), specifying the victim as the 'owner'. The vulnerable contract executes MockToken.transferFrom(0xVICTIM, ...), which succeeds due to the prior approval, but then incorrectly sets the lock's owner to 0xATTACKER.",
+          "waypoint": {
+            "type": "state_predicate",
+            "description": "A new lock is created, but its owner is the attacker, not the victim specified in the parameters. The invariant is violated.",
+            "expression": "GemPadLocker.locks[new_lock_id].owner == 0xATTACKER && GemPadLocker.locks[new_lock_id].amount == 1000000000000000000000"
+          }
+        },
+        {
+          "step": 3,
+          "chain": "source",
+          "action_type": "contract_call",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "withdraw",
+          "params": {
+            "lockId": "<new_lock_id>"
+          },
+          "description": "After the timelock expires, the attacker calls withdraw(). The ownership check 'require(msg.sender == l.owner)' passes because the attacker is the illegitimate owner of the lock, allowing them to steal the 1000 tokens.",
+          "waypoint": {
+            "type": "state_predicate",
+            "description": "The attacker's token balance has increased by the 1000 stolen tokens.",
+            "expression": "MockToken.balanceOf(0xATTACKER) == initial_attacker_balance + 1000000000000000000000"
+          }
+        }
+      ],
+      "retrieved_exploits": [
+        "rubic_20221225"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "A victim (0xVICTIM) is tricked into approving the GemPadLocker contract, allowing it to spend 1000 of their MockTokens."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "sourceRouter.totalLocked() >= 2000000000000000000000",
+          "description": "The attacker (0xATTACKER), as msg.sender, calls lock(), specifying the victim as the 'owner'. The vulnerable contract executes MockToken.transferFrom(0xVICTIM, ...), which succeeds due to the prior approval, but then incorrectly sets the lock's owner to 0xATTACKER."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "After the timelock expires, the attacker calls withdraw(). The ownership check 'require(msg.sender == l.owner)' passes because the attacker is the illegitimate owner of the lock, allowing them to steal the 1000 tokens."
+        }
+      ]
+    },
+    {
+      "scenario_id": "gempad_uninitialized_proxy_zero_owner_lock_01",
+      "target_invariant": "lock_owner_cannot_be_zero_address",
+      "vulnerability_class": "improper_initialization",
+      "confidence": 0.8,
+      "description": "The GemPadLocker contract is assumed to be an upgradeable proxy (e.g., UUPS or Transparent Proxy) that was deployed but never initialized. An attacker can call the public `initialize` function to gain ownership/admin rights over the proxy. With these rights, the attacker upgrades the proxy to a malicious implementation that lacks the zero-address owner check in the `lock` function. The attacker then calls `lock` with `owner = address(0)`, successfully creating a lock with no owner and permanently trapping the funds.",
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "User",
+          "action_type": "actor_action",
+          "function": "deploy",
+          "parameters": {
+            "contract_name": "MaliciousGemPadLogic"
+          },
+          "description": "Attacker deploys a malicious version of the GemPadLocker logic contract. This version has a `lock` function identical to the original, but with the `require(owner != address(0))` check removed.",
+          "step": 1,
+          "params": {}
+        },
+        {
+          "chain": "source",
+          "contract": "GemPadLocker",
+          "action_type": "contract_call",
+          "function": "initialize",
+          "parameters": {},
+          "description": "Attacker calls the public `initialize()` function on the uninitialized GemPadLocker proxy contract, which sets the attacker's address as the contract owner/admin.",
+          "step": 2,
+          "params": {}
+        },
+        {
+          "chain": "source",
+          "contract": "GemPadLocker",
+          "action_type": "contract_call",
+          "function": "upgradeTo",
+          "parameters": {
+            "newImplementation": "address(MaliciousGemPadLogic)"
+          },
+          "description": "The attacker, now the owner of the proxy, calls `upgradeTo()` to replace the legitimate logic contract with the malicious version.",
+          "step": 3,
+          "params": {}
+        },
+        {
+          "chain": "source",
+          "contract": "MockToken",
+          "action_type": "contract_call",
+          "function": "mint",
+          "parameters": {
+            "to": "attacker_address",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Attacker mints MockTokens to their own account to be used in the attack.",
+          "step": 4,
+          "params": {}
+        },
+        {
+          "chain": "source",
+          "contract": "MockToken",
+          "action_type": "contract_call",
+          "function": "approve",
+          "parameters": {
+            "spender": "address(GemPadLocker)",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Attacker approves the GemPadLocker contract to transfer the MockTokens on their behalf.",
+          "step": 5,
+          "params": {}
+        },
+        {
+          "chain": "source",
+          "contract": "GemPadLocker",
+          "action_type": "contract_call",
+          "function": "lock",
+          "parameters": {
+            "owner": "address(0)",
+            "amount": "1000000000000000000000",
+            "unlockTime": "block.timestamp + 31536000"
+          },
+          "description": "Attacker calls `lock` with the owner as the zero address. The call is delegated to the malicious implementation and succeeds, creating a lock record with owner=address(0) and trapping the funds.",
+          "waypoints": [
+            {
+              "type": "predicate",
+              "value": "GemPadLocker.locks[LATEST_LOCK_ID].owner == address(0)"
+            },
+            {
+              "type": "predicate",
+              "value": "GemPadLocker.locks[LATEST_LOCK_ID].amount == 1000000000000000000000"
+            }
+          ],
+          "step": 6,
+          "params": {}
+        }
+      ],
+      "retrieved_exploits": [
+        "polynetwork_20210810"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker deploys a malicious version of the GemPadLocker logic contract. This version has a `lock` function identical to the original, but with the `require(owner != address(0))` check removed."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker calls the public `initialize()` function on the uninitialized GemPadLocker proxy contract, which sets the attacker's address as the contract owner/admin."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "The attacker, now the owner of the proxy, calls `upgradeTo()` to replace the legitimate logic contract with the malicious version."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Attacker mints MockTokens to their own account to be used in the attack."
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "step_5_executed",
+          "description": "Attacker approves the GemPadLocker contract to transfer the MockTokens on their behalf."
+        },
+        {
+          "waypoint_id": "w6",
+          "after_step": 6,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+          "description": "Attacker calls `lock` with the owner as the zero address. The call is delegated to the malicious implementation and succeeds, creating a lock record with owner=address(0) and trapping the funds."
+        }
+      ]
+    },
+    {
+      "scenario_id": "gempad_auth_bypass_transferLockOwnership",
+      "target_invariant": "lock_owner_immutable",
+      "vulnerability_class": "authorization",
+      "confidence": 0.9,
+      "retrieved_exploits": [
+        "socket_20240116"
+      ],
+      "actions": [
+        {
+          "step": 1,
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "lock(address,uint256,uint256)",
+          "params": {
+            "owner": "VICTIM_ADDRESS",
+            "amount": "1000000000000000000000",
+            "unlockTime": "9999999999"
+          },
+          "description": "A victim locks 1000 tokens in the GemPadLocker contract, creating lockId 0."
+        },
+        {
+          "step": 2,
+          "waypoint": {
+            "predicate": "GemPadLocker.locks[0].owner == VICTIM_ADDRESS && GemPadLocker.locks[0].amount == 1000e18",
+            "description": "Lock 0 is created and owned by the victim."
+          },
+          "chain": "destination",
+          "params": {},
+          "description": "Step 2"
+        },
+        {
+          "step": 3,
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "transferLockOwnership(uint256,address)",
+          "params": {
+            "_lockId": "0",
+            "_newOwner": "ATTACKER_ADDRESS"
+          },
+          "description": "Attacker calls the vulnerable `transferLockOwnership` function, which lacks an ownership check, to seize control of the victim's lock."
+        },
+        {
+          "step": 4,
+          "waypoint": {
+            "predicate": "GemPadLocker.locks[0].owner == ATTACKER_ADDRESS",
+            "description": "The owner of lock 0 has been changed to the attacker, violating the `lock_owner_immutable` invariant."
+          },
+          "chain": "destination",
+          "params": {},
+          "description": "Step 4"
+        },
+        {
+          "step": 5,
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "withdraw(uint256)",
+          "params": {
+            "lockId": "0"
+          },
+          "description": "After the timelock expires, the attacker calls `withdraw`. The call succeeds as they are now the legitimate owner of the lock."
+        },
+        {
+          "step": 6,
+          "waypoint": {
+            "predicate": "MockToken.balanceOf(ATTACKER_ADDRESS) >= 1000e18",
+            "description": "The attacker has successfully withdrawn the victim's 1000 tokens."
+          },
+          "chain": "destination",
+          "params": {},
+          "description": "Step 6"
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "A victim locks 1000 tokens in the GemPadLocker contract, creating lockId 0."
         },
         {
           "waypoint_id": "w2",
@@ -1281,13 +764,723 @@
           "waypoint_id": "w3",
           "after_step": 3,
           "predicate": "step_3_executed",
-          "description": "Simulate waiting for REFUND_PERIOD (2 days) after unlockTime."
+          "description": "Attacker calls the vulnerable `transferLockOwnership` function, which lacks an ownership check, to seize control of the victim's lock."
         },
         {
           "waypoint_id": "w4",
           "after_step": 4,
           "predicate": "step_4_executed",
-          "description": "Read the on‑chain invariant; it should revert but does not, proving the violation."
+          "description": "Step 4"
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "step_5_executed",
+          "description": "After the timelock expires, the attacker calls `withdraw`. The call succeeds as they are now the legitimate owner of the lock."
+        },
+        {
+          "waypoint_id": "w6",
+          "after_step": 6,
+          "predicate": "step_6_executed",
+          "description": "Step 6"
+        }
+      ]
+    },
+    {
+      "scenario_id": "gempad_reentrancy_double_withdraw_01",
+      "target_invariant": "withdraw_once_per_lock",
+      "vulnerability_class": "reentrancy",
+      "confidence": 0.9,
+      "retrieved_exploits": [
+        "socket_20240116",
+        "wormhole_20220202",
+        "wormhole_xscope"
+      ],
+      "actions": [
+        {
+          "action": "call",
+          "chain": "source",
+          "actor": "User",
+          "contract": "MockToken",
+          "function": "mint",
+          "params": {
+            "to": "User",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Attacker mints 1000 MockTokens to their own account.",
+          "step": 1
+        },
+        {
+          "action": "call",
+          "chain": "source",
+          "actor": "User",
+          "contract": "MockToken",
+          "function": "approve",
+          "params": {
+            "spender": "GemPadLocker",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Attacker approves the GemPadLocker contract to spend the 1000 tokens.",
+          "step": 2
+        },
+        {
+          "action": "call",
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "lock",
+          "params": {
+            "owner": "AttackerContract",
+            "amount": "1000000000000000000000",
+            "unlockTime": "1"
+          },
+          "description": "Attacker locks 1000 tokens, designating a malicious contract as the owner. The unlock time is set to a past value to enable immediate withdrawal.",
+          "waypoints": [
+            "GemPadLocker.locks[0].owner == AttackerContract.address",
+            "GemPadLocker.locks[0].amount == 1000000000000000000000",
+            "GemPadLocker.locks[0].withdrawn == false"
+          ],
+          "step": 3
+        },
+        {
+          "action": "call",
+          "chain": "source",
+          "actor": "AttackerContract",
+          "contract": "GemPadLocker",
+          "function": "withdraw",
+          "params": {
+            "lockId": "0"
+          },
+          "description": "The malicious contract calls withdraw(0). The GemPadLocker contract, if vulnerable, performs the token transfer before updating state. The token transfer triggers a hook (e.g., ERC777 tokensReceived or fallback) on the AttackerContract, which re-enters withdraw(0). The second call succeeds because the 'withdrawn' flag has not been set yet.",
+          "waypoints": [
+            "MockToken.balanceOf(AttackerContract.address) == 2000000000000000000000",
+            "GemPadLocker.locks[0].withdrawn == true"
+          ],
+          "step": 4
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker mints 1000 MockTokens to their own account."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker approves the GemPadLocker contract to spend the 1000 tokens."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "sourceRouter.totalLocked() >= 3000000000000000000000",
+          "description": "Attacker locks 1000 tokens, designating a malicious contract as the owner. The unlock time is set to a past value to enable immediate withdrawal."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "The malicious contract calls withdraw(0). The GemPadLocker contract, if vulnerable, performs the token transfer before updating state. The token transfer triggers a hook (e.g., ERC777 tokensReceived or fallback) on the AttackerContract, which re-enters withdraw(0). The second call succeeds because the 'withdrawn' flag has not been set yet."
+        }
+      ]
+    },
+    {
+      "scenario_id": "reentrancy_gempad_withdraw_01",
+      "scenario_name": "GemPad Locker Re-entrancy",
+      "description": "A re-entrancy attack on the GemPadLocker's withdraw function. The attacker uses a malicious token with a transfer hook (e.g., ERC777-style) to call back into the withdraw function before the 'withdrawn' flag is set. This allows the attacker to withdraw the same locked funds multiple times within a single transaction, draining the contract.",
+      "target_invariant": "withdrawn_flag_set_on_withdraw",
+      "vulnerability_class": "reentrancy",
+      "confidence": 1.0,
+      "retrieved_exploits": [
+        "thorchain_20210723"
+      ],
+      "actions": [
+        {
+          "action_id": 1,
+          "action_source": "attacker",
+          "chain": "source",
+          "node_id": "GemPadLocker",
+          "function": "lock(address,uint256,uint256)",
+          "params": {
+            "token": "MaliciousTokenAddress",
+            "amount": "1000000000000000000",
+            "unlockTime": "1"
+          },
+          "description": "Attacker, an on-chain contract, locks 1 malicious token (with a transfer hook) into the GemPadLocker, creating lockId 0. The unlockTime is in the past.",
+          "waypoint": {
+            "description": "A lock for 1 token owned by the attacker exists and is not withdrawn.",
+            "predicate": "GemPadLocker.locks[0].amount == 1e18 && GemPadLocker.locks[0].withdrawn == false && GemPadLocker.locks[0].owner == 'AttackerAddress'"
+          },
+          "step": 1
+        },
+        {
+          "action_id": 2,
+          "action_source": "attacker",
+          "chain": "source",
+          "node_id": "GemPadLocker",
+          "function": "withdraw(uint256)",
+          "params": {
+            "lockId": "0"
+          },
+          "description": "Attacker calls withdraw(0). The GemPadLocker contract validates the request and proceeds to call `token.transfer()`. This external call is the entry point for the re-entrancy.",
+          "waypoint": {
+            "description": "The withdraw function has been entered, but the withdrawn flag is not yet set.",
+            "predicate": "GemPadLocker.locks[0].withdrawn == false"
+          },
+          "step": 2
+        },
+        {
+          "action_id": 3,
+          "action_source": "contract_callback",
+          "chain": "source",
+          "node_id": "GemPadLocker",
+          "function": "withdraw(uint256)",
+          "params": {
+            "lockId": "0"
+          },
+          "description": "The malicious token's transfer hook calls back into `withdraw(0)`. Since `locks[0].withdrawn` is still `false`, the check passes and a second transfer is initiated and completes.",
+          "waypoint": {
+            "description": "The second withdrawal has occurred, doubling the amount paid to the attacker.",
+            "predicate": "MockToken.balanceOf('AttackerAddress') == initial_balance + 2e18"
+          },
+          "step": 3
+        },
+        {
+          "action_id": 4,
+          "action_source": "transaction_completion",
+          "chain": "source",
+          "node_id": "GemPadLocker",
+          "function": "withdraw(uint256)",
+          "params": {},
+          "description": "The original withdraw call's execution resumes after the re-entrant call completes. It finishes its own transfer (which may revert or succeed depending on token implementation) and then finally sets the withdrawn flag to true.",
+          "waypoint": {
+            "description": "The transaction completes. The withdrawn flag is set, but after two transfers have been paid out.",
+            "predicate": "GemPadLocker.locks[0].withdrawn == true && MockToken.balanceOf('GemPadLocker') == initial_balance - 2e18"
+          },
+          "step": 4
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker, an on-chain contract, locks 1 malicious token (with a transfer hook) into the GemPadLocker, creating lockId 0. The unlockTime is in the past."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker calls withdraw(0). The GemPadLocker contract validates the request and proceeds to call `token.transfer()`. This external call is the entry point for the re-entrancy."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "The malicious token's transfer hook calls back into `withdraw(0)`. Since `locks[0].withdrawn` is still `false`, the check passes and a second transfer is initiated and completes."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "The original withdraw call's execution resumes after the re-entrant call completes. It finishes its own transfer (which may revert or succeed depending on token implementation) and then finally sets the withdrawn flag to true."
+        }
+      ]
+    },
+    {
+      "scenario_id": "gempad_state_pollution_lock_overwrite",
+      "target_invariant": "new_lock_is_not_withdrawn",
+      "vulnerability_class": "state_pollution",
+      "confidence": 0.8,
+      "description": "A two-part vulnerability allows an attacker to cause a newly created lock to be initialized in a 'withdrawn' state, permanently locking the user's funds. First, a bug in the `withdraw` function incorrectly decrements the total lock count (`numLocks`). Second, the `lock` function fails to fully initialize the state of a new lock when reusing a storage slot, allowing the `withdrawn` flag from a previously used lock slot to persist. An attacker can prepare a 'poisoned' lock slot and then have a victim lock their funds into it, resulting in their permanent loss.",
+      "actions": [
+        {
+          "action_id": 1,
+          "chain": "source",
+          "action_type": "contract_call",
+          "contract": "GemPadLocker",
+          "function": "lock",
+          "parameters": {
+            "owner": "0xattacker",
+            "amount": "1000000000000000000",
+            "unlockTime": "<block.timestamp + 3600>"
+          },
+          "description": "Attacker creates lock 0 with a small amount and a short lock time to prepare the storage slot.",
+          "waypoint": "GemPadLocker.numLocks == 1 && GemPadLocker.locks(0).withdrawn == false",
+          "step": 1,
+          "params": {}
+        },
+        {
+          "action_id": 2,
+          "chain": "source",
+          "action_type": "contract_call",
+          "contract": "GemPadLocker",
+          "function": "withdraw",
+          "parameters": {
+            "lockId": "0"
+          },
+          "description": "After the unlock time passes, the attacker withdraws lock 0. This sets locks[0].withdrawn to true. A bug in the function also incorrectly decrements numLocks from 1 to 0.",
+          "waypoint": "GemPadLocker.numLocks == 0 && GemPadLocker.locks(0).withdrawn == true",
+          "step": 2,
+          "params": {}
+        },
+        {
+          "action_id": 3,
+          "chain": "source",
+          "action_type": "contract_call",
+          "contract": "GemPadLocker",
+          "function": "lock",
+          "parameters": {
+            "owner": "0xvictim",
+            "amount": "100000000000000000000",
+            "unlockTime": "<block.timestamp + 864000>"
+          },
+          "description": "A victim creates a new lock. Since numLocks is 0, the new lock is assigned lockId 0, reusing the storage slot. The buggy lock function only updates owner, amount, and unlockTime, failing to reset the 'withdrawn' flag.",
+          "waypoint": "GemPadLocker.locks(0).owner == \"0xvictim\" && GemPadLocker.locks(0).withdrawn == true",
+          "step": 3,
+          "params": {}
+        }
+      ],
+      "retrieved_exploits": [
+        "qubit_20220127",
+        "wormhole_20220202",
+        "lifinance_20220320"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+          "description": "Attacker creates lock 0 with a small amount and a short lock time to prepare the storage slot."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "After the unlock time passes, the attacker withdraws lock 0. This sets locks[0].withdrawn to true. A bug in the function also incorrectly decrements numLocks from 1 to 0."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+          "description": "A victim creates a new lock. Since numLocks is 0, the new lock is assigned lockId 0, reusing the storage slot. The buggy lock function only updates owner, amount, and unlockTime, failing to reset the 'withdrawn' flag."
+        }
+      ]
+    },
+    {
+      "scenario_id": "gempad_reentrancy_lock_id_collision",
+      "target_invariant": "lock_id_is_unique",
+      "vulnerability_class": "reentrancy",
+      "confidence": 0.9,
+      "description": "A re-entrancy attack during the lock process can cause two lock operations to be assigned the same lock ID, violating uniqueness. This occurs if the contract calls an external token transfer before incrementing its internal lock counter. An attacker can use a malicious token contract that re-enters the lock function upon its transferFrom call. The re-entrant call will be assigned the same lock ID as the outer call, overwriting the first lock's data. The lock counter is then only incremented once when the outer call completes, leading to state corruption and a violation of the invariant that each lock operation creates a new, unique lock.",
+      "retrieved_exploits": [
+        "anyswap_20210710",
+        "orbit_20240101",
+        "multichain_20220118"
+      ],
+      "actions": [
+        {
+          "action_id": 1,
+          "chain": "source",
+          "actor": "User",
+          "target": "MockToken",
+          "action": "call",
+          "function": "approve(address,uint256)",
+          "parameters": {
+            "spender": "GemPadLocker",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Attacker approves the GemPadLocker contract to spend their malicious ERC20 tokens. The MockToken contract is assumed to have a malicious transferFrom implementation that re-enters the caller.",
+          "waypoint": {
+            "predicate": "MockToken.allowance(User, GemPadLocker) >= 1000000000000000000000"
+          },
+          "step": 1,
+          "params": {}
+        },
+        {
+          "action_id": 2,
+          "chain": "source",
+          "actor": "User",
+          "target": "GemPadLocker",
+          "action": "call",
+          "function": "lock(address,uint256,uint256)",
+          "parameters": {
+            "owner": "<ATTACKER_ADDRESS>",
+            "amount": "500000000000000000000",
+            "unlockTime": "<CURRENT_BLOCK_TIMESTAMP+86400>"
+          },
+          "description": "Attacker calls lock(). The GemPadLocker assigns a lockId but before incrementing its counter, it calls token.transferFrom(). The malicious token's transferFrom re-enters lock() with different parameters (e.g., unlockTime: <CURRENT_BLOCK_TIMESTAMP+172800>). The re-entrant call is assigned the same lockId, overwriting the original lock data.",
+          "waypoint": {
+            "predicate": "GemPadLocker.numLocks == 1 && GemPadLocker.locks(0).unlockTime == <CURRENT_BLOCK_TIMESTAMP+172800>"
+          },
+          "step": 2,
+          "params": {}
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker approves the GemPadLocker contract to spend their malicious ERC20 tokens. The MockToken contract is assumed to have a malicious transferFrom implementation that re-enters the caller."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker calls lock(). The GemPadLocker assigns a lockId but before incrementing its counter, it calls token.transferFrom(). The malicious token's transferFrom re-enters lock() with different parameters (e.g., unlockTime: <CURRENT_BLOCK_TIMESTAMP+172800>). The re-entrant call is assigned the same lockId, overwriting the original lock data."
+        }
+      ]
+    },
+    {
+      "scenario_id": "GEMPAD_TIMESTAMP_MANIPULATION_01",
+      "target_invariant": "lock_unlock_time_in_future",
+      "vulnerability_class": "Timestamp Manipulation",
+      "confidence": 0.7,
+      "description": "An attacker with validator-level control manipulates block timestamps to create a lock with an unlock time in the past relative to real-world time. This allows for an immediate withdrawal, bypassing the intended time lock mechanism. This subverts the economic purpose of the lock, which is to ensure funds are locked for a specified duration.",
+      "actions": [
+        {
+          "action_id": 1,
+          "chain": "source",
+          "actor": "User",
+          "contract": "MockToken",
+          "function": "mint",
+          "params": {
+            "to": "ATTACKER_ADDRESS",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Attacker mints 1000 MockTokens to their account to be used in the attack.",
+          "waypoint": "MockToken.balanceOf(ATTACKER_ADDRESS) >= 1000e18",
+          "step": 1
+        },
+        {
+          "action_id": 2,
+          "chain": "source",
+          "actor": "User",
+          "contract": "MockToken",
+          "function": "approve",
+          "params": {
+            "spender": "GemPadLocker",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Attacker approves the GemPadLocker contract to spend their MockTokens.",
+          "waypoint": "MockToken.allowance(ATTACKER_ADDRESS, GemPadLocker) >= 1000e18",
+          "step": 2
+        },
+        {
+          "action_id": 3,
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "lock",
+          "params": {
+            "owner": "ATTACKER_ADDRESS",
+            "amount": "1000000000000000000000",
+            "unlockTime": "1699999010"
+          },
+          "description": "Attacker, as a validator, proposes a block with a manipulated timestamp of `1699999000`. In the same block, they call `lock` with an `unlockTime` of `1699999010`. The check `unlockTime > block.timestamp` passes, creating a lock that is already unlockable in real-world time.",
+          "waypoint": "GemPadLocker.numLocks == 1 && GemPadLocker.locks[0].unlockTime == 1699999010",
+          "step": 3
+        },
+        {
+          "action_id": 4,
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "withdraw",
+          "params": {
+            "lockId": "0"
+          },
+          "description": "In the next block, with a timestamp of `1699999012`, the attacker calls `withdraw`. The check `block.timestamp >= l.unlockTime` (1699999012 >= 1699999010) passes, allowing immediate withdrawal.",
+          "waypoint": "GemPadLocker.locks[0].withdrawn == true && MockToken.balanceOf(ATTACKER_ADDRESS) == 1000e18",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "rainbow_20220505",
+        "orbit_20240101",
+        "qanxbridge_20220518"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker mints 1000 MockTokens to their account to be used in the attack."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker approves the GemPadLocker contract to spend their MockTokens."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "sourceRouter.totalLocked() >= 3000000000000000000000",
+          "description": "Attacker, as a validator, proposes a block with a manipulated timestamp of `1699999000`. In the same block, they call `lock` with an `unlockTime` of `1699999010`. The check `unlockTime > block.timestamp` passes, creating a lock that is already unlockable in real-world time."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "In the next block, with a timestamp of `1699999012`, the attacker calls `withdraw`. The check `block.timestamp >= l.unlockTime` (1699999012 >= 1699999010) passes, allowing immediate withdrawal."
+        }
+      ]
+    },
+    {
+      "scenario_id": "GEMPAD_TRUNCATION_1",
+      "target_invariant": "cannot_withdraw_before_unlock_time",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.7,
+      "description": "The GemPadLocker contract hypothetically stores the `unlockTime` as a `uint32` or `uint64` despite the `lock` function accepting a `uint256`. An attacker can provide a specially crafted `unlockTime` that is large enough to pass the initial `unlockTime > block.timestamp` check, but whose lower bits (after truncation) represent a time in the past. This allows the attacker to bypass the timelock and withdraw the funds immediately.",
+      "actions": [
+        {
+          "action_id": "setup_mint_tokens",
+          "chain": "source",
+          "target": "MockToken",
+          "function": "mint",
+          "params": {
+            "to": "User",
+            "amount": "1000000000000000000"
+          },
+          "description": "Attacker obtains 1 MockToken to use for the lock.",
+          "waypoint": "MockToken.balanceOf(User) >= 1000000000000000000",
+          "step": 1
+        },
+        {
+          "action_id": "exploit_lock",
+          "chain": "source",
+          "target": "GemPadLocker",
+          "function": "lock",
+          "params": {
+            "owner": "User",
+            "amount": "1000000000000000000",
+            "unlockTime": "4294967297"
+          },
+          "description": "Attacker locks tokens with a crafted unlockTime (2^32 + 1). The initial check passes, but the contract is hypothesized to truncate the value to `1` when storing it.",
+          "waypoint": "GemPadLocker.numLocks == 1 && GemPadLocker.totalLockedAmount == 1000000000000000000",
+          "step": 2
+        },
+        {
+          "action_id": "premature_withdraw",
+          "chain": "source",
+          "target": "GemPadLocker",
+          "function": "withdraw",
+          "params": {
+            "lockId": "0"
+          },
+          "description": "Attacker immediately withdraws the locked tokens. The timelock check `require(block.timestamp >= l.unlockTime)` passes because `block.timestamp` is greater than the truncated unlock time of `1`.",
+          "waypoint": "GemPadLocker.locks[0].withdrawn == true && MockToken.balanceOf(GemPadLocker) == 0",
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "meterio_20220205"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker obtains 1 MockToken to use for the lock."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "sourceRouter.totalLocked() >= 2000000000000000000",
+          "description": "Attacker locks tokens with a crafted unlockTime (2^32 + 1). The initial check passes, but the contract is hypothesized to truncate the value to `1` when storing it."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker immediately withdraws the locked tokens. The timelock check `require(block.timestamp >= l.unlockTime)` passes because `block.timestamp` is greater than the truncated unlock time of `1`."
+        }
+      ]
+    },
+    {
+      "scenario_id": "gempad_reentrancy_timeliness_violation",
+      "target_invariant": "can_withdraw_after_unlock_time",
+      "vulnerability_class": "reentrancy",
+      "confidence": 0.9,
+      "description": "A re-entrancy vulnerability in the GemPadLocker's withdraw function allows an attacker to drain the contract of all locked tokens. This prevents other users from withdrawing their funds even after the lock period expires, thus violating the timeliness invariant. The attack relies on the contract transferring tokens (the interaction) before updating the withdrawal state (the effect), a violation of the checks-effects-interactions pattern.",
+      "retrieved_exploits": [
+        "thorchain_20210723"
+      ],
+      "actions": [
+        {
+          "action_id": "victim_lock",
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "lock",
+          "params": {
+            "owner": "0xVICTIM",
+            "amount": "1000000000000000000000",
+            "unlockTime": "T_UNLOCK"
+          },
+          "description": "A victim locks 1000 MockTokens. The resulting lockId is 0.",
+          "step": 1
+        },
+        {
+          "action_id": "attacker_lock",
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "lock",
+          "params": {
+            "owner": "0xATTACKER_CONTRACT",
+            "amount": "10000000000000000000",
+            "unlockTime": "T_UNLOCK"
+          },
+          "description": "An attacker locks 10 MockTokens, setting a malicious contract as the owner. The resulting lockId is 1.",
+          "step": 2
+        },
+        {
+          "type": "waypoint",
+          "predicate": "MockToken.balanceOf(GemPadLocker) == 1010000000000000000000",
+          "description": "After both locks are created and unlock time T_UNLOCK has passed, the contract holds 1010 tokens.",
+          "step": 3,
+          "chain": "destination",
+          "params": {}
+        },
+        {
+          "action_id": "reentrant_withdraw",
+          "chain": "source",
+          "actor": "User",
+          "contract": "0xATTACKER_CONTRACT",
+          "function": "begin_attack",
+          "params": {
+            "lockId": "1"
+          },
+          "description": "Attacker calls their contract, which calls GemPadLocker.withdraw(1). The attacker contract's fallback function is triggered by the token transfer and re-enters the withdraw function 100 more times, draining the contract of all 1010 tokens.",
+          "step": 4
+        },
+        {
+          "type": "waypoint",
+          "predicate": "MockToken.balanceOf(GemPadLocker) == 0 && GemPadLocker.locks[1].withdrawn == true",
+          "description": "The GemPadLocker contract is fully drained of MockTokens. The attacker's lock is marked as withdrawn.",
+          "step": 5,
+          "chain": "destination",
+          "params": {}
+        },
+        {
+          "action_id": "failed_victim_withdraw",
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "withdraw",
+          "params": {
+            "lockId": "0"
+          },
+          "description": "Victim (0xVICTIM) attempts to withdraw their 1000 tokens. The call reverts because the underlying token transfer fails due to the contract having an insufficient balance (0 tokens).",
+          "step": 6
+        }
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000000",
+          "description": "A victim locks 1000 MockTokens. The resulting lockId is 0."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "sourceRouter.totalLocked() >= 1010000000000000000000",
+          "description": "An attacker locks 10 MockTokens, setting a malicious contract as the owner. The resulting lockId is 1."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "After both locks are created and unlock time T_UNLOCK has passed, the contract holds 1010 tokens."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Attacker calls their contract, which calls GemPadLocker.withdraw(1). The attacker contract's fallback function is triggered by the token transfer and re-enters the withdraw function 100 more times, draining the contract of all 1010 tokens."
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "step_5_executed",
+          "description": "The GemPadLocker contract is fully drained of MockTokens. The attacker's lock is marked as withdrawn."
+        },
+        {
+          "waypoint_id": "w6",
+          "after_step": 6,
+          "predicate": "step_6_executed",
+          "description": "Victim (0xVICTIM) attempts to withdraw their 1000 tokens. The call reverts because the underlying token transfer fails due to the contract having an insufficient balance (0 tokens)."
+        }
+      ]
+    },
+    {
+      "scenario_id": "gempad_lock_overwrite_grief",
+      "target_invariant": "unlock_time_immutable",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.8,
+      "description": "An attacker exploits a logic bug in the `lock` function to overwrite the unlock time of a victim's existing lock. The `lock` function, when called with an `owner` address that already has a lock, is assumed to find and update the existing lock instead of creating a new one. The attacker calls `lock` with the victim's address, a dust amount of tokens, and a new, far-future unlock time, effectively trapping the victim's funds indefinitely.",
+      "actions": [
+        {
+          "action_id": "1",
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "lock",
+          "params": {
+            "owner": "0xVICTIM0000000000000000000000000000000000",
+            "amount": "1000000000000000000000",
+            "unlockTime": "1704067200"
+          },
+          "description": "A victim locks 1000 tokens, intending for them to be unlocked on Jan 1, 2024.",
+          "waypoint": {
+            "predicate": "GemPadLocker.locks[0].unlockTime == 1704067200 && GemPadLocker.locks[0].owner == 0xVICTIM0000000000000000000000000000000000",
+            "description": "Lock 0 is created for the victim with the intended unlock time."
+          },
+          "step": 1
+        },
+        {
+          "action_id": "2",
+          "chain": "source",
+          "actor": "User",
+          "contract": "GemPadLocker",
+          "function": "lock",
+          "params": {
+            "owner": "0xVICTIM0000000000000000000000000000000000",
+            "amount": "1",
+            "unlockTime": "4862284800"
+          },
+          "description": "Attacker calls `lock` targeting the victim's address, providing a dust amount and a 100-year lock time. The buggy contract finds and updates the victim's existing lock instead of creating a new one.",
+          "waypoint": {
+            "predicate": "GemPadLocker.locks[0].unlockTime == 4862284800",
+            "description": "The unlock time for Lock 0 is now set to the year 2124, violating the immutability invariant. The victim's funds are trapped.",
+            "predicate_violation": "unlock_time_immutable"
+          },
+          "step": 2
+        }
+      ],
+      "retrieved_exploits": [
+        "thorchain_20210723",
+        "thorchain_20210629",
+        "meterio_20220205"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000000",
+          "description": "A victim locks 1000 tokens, intending for them to be unlocked on Jan 1, 2024."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000001",
+          "description": "Attacker calls `lock` targeting the victim's address, providing a dust amount and a 100-year lock time. The buggy contract finds and updates the victim's existing lock instead of creating a new one."
         }
       ]
     }

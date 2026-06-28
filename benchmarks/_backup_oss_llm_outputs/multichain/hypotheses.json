@@ -1,0 +1,2042 @@
+{
+  "bridge_name": "multichain",
+  "scenarios": [
+    {
+      "scenario_id": "multichain_fake_lock_mint_2024_06",
+      "target_invariant": "asset_conservation_locked_equals_minted",
+      "vulnerability_class": "key_compromise",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock",
+          "params": {
+            "token": "0xTokenAddress",
+            "amount": 1,
+            "dstChainId": 56,
+            "nonce": 1001
+          },
+          "description": "Honest user (attacker) locks 1 token on the source chain; updates totalLocked[token] to 1.",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "Multisig",
+          "function": "signLockProof",
+          "params": {
+            "srcTxHash": "0xdeadbeefcafebabe000000000000000000000000000000000000000000000001",
+            "token": "0xTokenAddress",
+            "amount": 1000,
+            "dstChainId": 56,
+            "nonce": 2002,
+            "signature": "0xsignedByCompromisedMultisig"
+          },
+          "relay_mode": "tampered",
+          "description": "Attacker, having compromised the Multisig private key, creates a forged lock proof claiming 1000 tokens were locked (nonce 2002).",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "0xAttackerEOA",
+            "amount": 1000,
+            "proof": {
+              "srcTxHash": "0xdeadbeefcafebabe000000000000000000000000000000000000000000000001",
+              "token": "0xTokenAddress",
+              "amount": 1000,
+              "dstChainId": 56,
+              "nonce": 2002,
+              "signature": "0xsignedByCompromisedMultisig"
+            }
+          },
+          "description": "Bridge executor verifies the forged proof (signature accepted) and mints 1000 WrappedTokens to the attacker.",
+          "step": 3
+        }
+      ],
+      "state_predicates": [
+        {
+          "after_action": 1,
+          "predicate": "MultichainAnyCallV6.totalLocked(0xTokenAddress) == 1"
+        },
+        {
+          "after_action": 3,
+          "predicate": "WrappedToken.totalMinted(0xTokenAddress) == 1000 && MultichainAnyCallV6.totalLocked(0xTokenAddress) == 1"
+        }
+      ],
+      "retrieved_exploits": [
+        "polynetwork_20210810",
+        "wormhole_20220202"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1",
+          "description": "Honest user (attacker) locks 1 token on the source chain; updates totalLocked[token] to 1."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker, having compromised the Multisig private key, creates a forged lock proof claiming 1000 tokens were locked (nonce 2002)."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "destRouter.totalMinted() >= 2001",
+          "description": "Bridge executor verifies the forged proof (signature accepted) and mints 1000 WrappedTokens to the attacker."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_negative_balance_replay_mint",
+      "target_invariant": "asset_conservation_no_negative_balance",
+      "vulnerability_class": "replay_attack + unchecked_arithmetic",
+      "confidence": 0.85,
+      "actions": [
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "0xAttacker",
+            "amount": 100,
+            "proof": "0xProofHash1"
+          },
+          "mode": "faithful",
+          "waypoint": "WrappedToken.totalMinted() == 100 && WrappedToken.balanceOf(0xAttacker) == 100",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "0xAttacker",
+            "amount": 100,
+            "proof": "0xProofHash1"
+          },
+          "mode": "replay",
+          "waypoint": "WrappedToken.totalMinted() == 200 && WrappedToken.balanceOf(0xAttacker) == 200",
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "transferFrom",
+          "params": {
+            "from": "0xVictim",
+            "to": "0xAttacker",
+            "amount": 200
+          },
+          "mode": "faithful",
+          "waypoint": "WrappedToken.balanceOf(0xVictim) < 0",
+          "step": 3,
+          "description": "Step 3"
+        }
+      ],
+      "retrieved_exploits": [
+        "multichain_20230715",
+        "thorchain_20210723"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "destRouter.totalMinted() >= 100",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "destRouter.totalMinted() >= 200",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_overflow_mint_001",
+      "target_invariant": "asset_conservation_total_supply_consistency",
+      "vulnerability_class": "authorization_mint_requires_valid_proof",
+      "confidence": 0.85,
+      "actions": [
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xAttackerAddress",
+            "amount": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "description": "Attacker calls mint directly with a value that causes uint256 overflow of totalMinted. No lock proof is supplied, exploiting missing verification."
+          },
+          "state_predicates_before": [
+            "WrappedToken.totalMinted() == T",
+            "WrappedToken.balanceOf(0xAttackerAddress) == B"
+          ],
+          "state_predicates_after": [
+            "WrappedToken.totalMinted() == (T + amount) mod 2^256",
+            "WrappedToken.balanceOf(0xAttackerAddress) == B + amount"
+          ],
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "getTotalSupply()",
+          "params": {},
+          "description": "Query total supply after overflow mint. The sum of all balances (B + amount) exceeds the wrapped token totalMinted value due to overflow, violating the invariant.",
+          "state_predicates_check": [
+            "sum_{addr}(WrappedToken.balanceOf(addr)) == B + amount",
+            "WrappedToken.getTotalSupply() == (T + amount) mod 2^256",
+            "B + amount != (T + amount) mod 2^256"
+          ],
+          "step": 2
+        }
+      ],
+      "retrieved_exploits": [
+        "chainswap_20210711"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Query total supply after overflow mint. The sum of all balances (B + amount) exceeds the wrapped token totalMinted value due to overflow, violating the invariant."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_unlock_no_lock_decrease_001",
+      "target_invariant": "asset_conservation_unlock_reduces_locked",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock",
+          "params": {
+            "token": "0xTokenA",
+            "amount": 1000,
+            "dstChainId": 2
+          },
+          "waypoint": "MultichainAnyCallV6.totalLocked(0xTokenA) == 1000",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "relay",
+          "contract": "Multisig",
+          "mode": "tampered",
+          "function": "submitUnlock",
+          "params": {
+            "nonce": 1,
+            "token": "0xTokenA",
+            "amount": 0,
+            "dstChainId": 2,
+            "proof": "0xdeadbeef... (forged proof claiming full unlock)"
+          },
+          "waypoint": "MultichainAnyCallV6.totalLocked(0xTokenA) == 1000",
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "0xUserAddress",
+            "amount": 1000
+          },
+          "waypoint": "WrappedToken.totalSupply() == 1000 && WrappedToken.balanceOf(0xUserAddress) == 1000",
+          "step": 3,
+          "description": "Step 3"
+        }
+      ],
+      "retrieved_exploits": [
+        "socket_20240116",
+        "meterio_20220205",
+        "lifinance_20220320"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "relay.message_count > 0",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "destRouter.totalMinted() >= 2000",
+          "description": "Step 3"
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_relay_tamper_increase_totalMinted_2024_06_06",
+      "target_invariant": "asset_conservation_mint_increases_total",
+      "vulnerability_class": "unauthorized_state_update_via_relay",
+      "confidence": 0.86,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock(address,uint256,uint16)",
+          "params": {
+            "token": "0xWrappedTokenSource",
+            "amount": 10,
+            "dstChainId": 2
+          },
+          "description": "User locks a legitimate small amount on the source chain, causing totalLocked[WrappedToken] to increase by 10.",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "Multisig",
+          "mode": "tampered",
+          "function": "execute(address,uint256,bytes)",
+          "params": {
+            "target": "0xWrappedTokenDest",
+            "value": 0,
+            "data": "0x4e71d92d00000000000000000000000000000000000000000000000000000000000003e8"
+          },
+          "description": "Compromised relay (Multisig) uses a tampered execution to call a hidden internal function increaseTotalMinted(uint256) on the WrappedToken contract, adding 1000 to totalMinted without performing a mint.",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xUserAddress",
+            "amount": 10
+          },
+          "description": "Router processes the valid lock proof and mints the legitimate 10 wrapped tokens to the user.",
+          "step": 3
+        }
+      ],
+      "state_predicates": [
+        "source.MultichainAnyCallV6.totalLocked[WrappedToken] == totalLockedPrev[WrappedToken] + 10",
+        "destination.WrappedToken.totalMinted == totalMintedPrev + 1000 + 10",
+        "destination.WrappedToken.totalMintedPrev == totalMintedPrev + 1000"
+      ],
+      "retrieved_exploits": [
+        "nomad_20220801",
+        "gempad_20240419"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User locks a legitimate small amount on the source chain, causing totalLocked[WrappedToken] to increase by 10."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Compromised relay (Multisig) uses a tampered execution to call a hidden internal function increaseTotalMinted(uint256) on the WrappedToken contract, adding 1000 to totalMinted without performing a mint."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Router processes the valid lock proof and mints the legitimate 10 wrapped tokens to the user."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_fee_not_counted_invariant_break_001",
+      "target_invariant": "asset_conservation_fee_not_counted",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock(address,uint256,uint16)",
+          "params": {
+            "token": "0xTokenSourceAddress",
+            "amount": 1000,
+            "dstChainId": 1
+          },
+          "description": "Honest user locks 1,000 source tokens for bridging.",
+          "state_predicate": "MultichainAnyCallV6.totalLocked(0xTokenSourceAddress) == 1000",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "Multisig",
+          "function": "signProof(bytes)",
+          "params": {
+            "proof": "0x{inflated_amount:1100,nonce:0xabc123,originTxHash:0xdeadbeef}"
+          },
+          "relay_mode": "tampered",
+          "description": "Compromised multisig signs a forged lock‑proof that reports 1,100 tokens instead of the actual 1,000.",
+          "state_predicate": "Multisig.lastSignedProof.amount == 1100",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xUserAddress",
+            "amount": 1100
+          },
+          "description": "Router processes the tampered proof and calls mint with the inflated amount. The mint routine deducts a fee internally but, due to a missing `totalFees += fee;` update, `totalFees` stays zero.",
+          "state_predicate": "WrappedToken.totalMinted(0xTokenSourceAddress) == 1100 && WrappedToken.totalFees(0xTokenSourceAddress) == 0",
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "polynetwork_20210810",
+        "wormhole_20220202"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Honest user locks 1,000 source tokens for bridging."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Compromised multisig signs a forged lock‑proof that reports 1,100 tokens instead of the actual 1,000."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Router processes the tampered proof and calls mint with the inflated amount. The mint routine deducts a fee internally but, due to a missing `totalFees += fee;` update, `totalFees` stays zero."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_sig_forge_unlock_2024_06_06",
+      "target_invariant": "authorization_unlock_requires_relay_signature",
+      "vulnerability_class": "signature_forgery",
+      "confidence": 0.86,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock(address,uint256,uint16)",
+          "params": {
+            "token": "0xTokenA000000000000000000000000000000000001",
+            "amount": 100,
+            "dstChainId": 2
+          },
+          "description": "Honest user locks 100 source tokens to be bridged to destination chain.",
+          "waypoint": "sourceRouter.totalLocked(0xTokenA000000000000000000000000000000000001) == 100",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "Multisig",
+          "function": "signUnlock(uint256,bytes32,address,uint256,uint16)",
+          "params": {
+            "nonce": 1,
+            "msgHash": "0xdeadbeefcafebabef00dbabe0000000000000000000000000000000000000000",
+            "to": "0xAttacker0000000000000000000000000000000000",
+            "amount": 100,
+            "srcChainId": 1
+          },
+          "description": "Relay (Multisig) signs a legitimate unlock message for the 100‑token deposit (nonce 1).",
+          "relay_mode": "faithful",
+          "waypoint": "relaySignatureValid(1,0xAttacker0000000000000000000000000000000000,100) == true",
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "Multisig",
+          "function": "forgeSignature(uint256,bytes32,address,uint256,uint16)",
+          "params": {
+            "nonce": 2,
+            "msgHash": "0xdeadbeefcafebabef00dbabe0000000000000000000000000000000000000000",
+            "to": "0xAttacker0000000000000000000000000000000000",
+            "amount": 1000,
+            "srcChainId": 1
+          },
+          "description": "Attacker exploits a bug in `verifyRelaySignature` that uses an incorrect domain separator, allowing arbitrary ECDSA signatures to be accepted. The attacker generates a forged signature that passes `verifyRelaySignature` for an inflated amount of 1,000 tokens.",
+          "relay_mode": "tampered",
+          "waypoint": "forgedSignatureValid(2,0xAttacker0000000000000000000000000000000000,1000) == true",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "MultichainAnyCallV6",
+          "function": "unlock(address,address,uint256,uint16,bytes)",
+          "params": {
+            "token": "0xTokenA000000000000000000000000000000000001",
+            "to": "0xAttacker0000000000000000000000000000000000",
+            "amount": 1000,
+            "srcChainId": 1,
+            "sig": "0xforgeedsignature..."
+          },
+          "description": "Attacker calls `unlock` on the destination router with the forged signature, bypassing the `msg.sender == address(this)` check (the router calls itself via internal delegatecall) and the signature verification, causing 1,000 wrapped tokens to be minted to the attacker.",
+          "relay_mode": "tampered",
+          "waypoint": [
+            "destinationRouter.totalMinted(0xTokenA000000000000000000000000000000000001) == previousTotalMinted + 1000",
+            "sourceRouter.totalLocked(0xTokenA000000000000000000000000000000000001) == 100"
+          ],
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "multichain_20220118",
+        "bnbbridge_20221007"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Honest user locks 100 source tokens to be bridged to destination chain."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Relay (Multisig) signs a legitimate unlock message for the 100‑token deposit (nonce 1)."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker exploits a bug in `verifyRelaySignature` that uses an incorrect domain separator, allowing arbitrary ECDSA signatures to be accepted. The attacker generates a forged signature that passes `verifyRelaySignature` for an inflated amount of 1,000 tokens."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Attacker calls `unlock` on the destination router with the forged signature, bypassing the `msg.sender == address(this)` check (the router calls itself via internal delegatecall) and the signature verification, causing 1,000 wrapped tokens to be minted to the attacker."
+        }
+      ]
+    },
+    {
+      "scenario_id": "SCN-2024-001",
+      "target_invariant": "authorization_mint_requires_valid_proof",
+      "vulnerability_class": "missing_access_control_on_mint",
+      "confidence": 0.85,
+      "actions": [
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "0xAttacker00000000000000000000000000000000",
+            "amount": "1000000000000000000000"
+          },
+          "description": "Attacker directly invokes WrappedToken.mint without providing any lock proof. The function is public and lacks a check that msg.sender is the authorized router, allowing minting of wrapped tokens out‑of‑band.",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "totalLocked",
+          "params": {},
+          "description": "Read the source router's totalLocked counter to show it remains zero after the unauthorized mint.",
+          "step": 2
+        }
+      ],
+      "state_predicates": [
+        "sourceRouter.totalLocked() == 0",
+        "destinationWrappedToken.totalMinted() > 0",
+        "verifyLockProof(0x0) == false"
+      ],
+      "retrieved_exploits": [
+        "bnbbridge_20221007",
+        "multichain_20220118"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "destRouter.totalMinted() >= 1000000000000000000000",
+          "description": "Attacker directly invokes WrappedToken.mint without providing any lock proof. The function is public and lacks a check that msg.sender is the authorized router, allowing minting of wrapped tokens out‑of‑band."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Read the source router's totalLocked counter to show it remains zero after the unauthorized mint."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_auth_lock_bypass_001",
+      "target_invariant": "authorization_lock_caller_is_user",
+      "vulnerability_class": "authorization_bypass_via_contract_call",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "AttackProxy",
+          "function": "proxyLock(address,uint256,uint16)",
+          "params": {
+            "token": "0x1111111111111111111111111111111111111111",
+            "amount": 1000,
+            "dstChainId": 2
+          },
+          "description": "Attacker EOA sends a transaction to AttackProxy which forwards the call to the bridge router.",
+          "waypoint": null,
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock(address,uint256,uint16)",
+          "params": {
+            "token": "0x1111111111111111111111111111111111111111",
+            "amount": 1000,
+            "dstChainId": 2
+          },
+          "description": "Router lock is executed; msg.sender == AttackProxy, tx.origin == Attacker EOA → invariant msg.sender == tx.origin is violated.",
+          "waypoint": "MultichainAnyCallV6.totalLocked(0x1111111111111111111111111111111111111111) == 1000",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "amount": 1000
+          },
+          "relay_mode": "tampered",
+          "description": "A compromised Multisig relay forwards a forged lock proof; the mint function accepts it and creates wrapped tokens for the attacker.",
+          "waypoint": "WrappedToken.balanceOf(0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA) == 1000",
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "multichain_20220118",
+        "wormhole_20220202"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker EOA sends a transaction to AttackProxy which forwards the call to the bridge router."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Router lock is executed; msg.sender == AttackProxy, tx.origin == Attacker EOA → invariant msg.sender == tx.origin is violated."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "A compromised Multisig relay forwards a forged lock proof; the mint function accepts it and creates wrapped tokens for the attacker."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_reentrancy_transfer_balance_bypass_001",
+      "target_invariant": "authorization_transfer_requires_sufficient_balance",
+      "vulnerability_class": "reentrancy_logic_bug",
+      "confidence": 0.86,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock",
+          "params": {
+            "token": "0xTokenSource",
+            "amount": "1000000000000000000",
+            "dstChainId": 56
+          },
+          "description": "User (Attacker) locks 1 ETH‑worth of source token, causing the bridge to mint the same amount of WrappedToken on the destination chain.",
+          "waypoint": "WrappedToken.totalMinted() == 1000000000000000000",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "0xAttackerEOA",
+            "amount": "1000000000000000000"
+          },
+          "description": "Bridge relayer (Multisig) processes the lock proof and calls mint, crediting the attacker with 1 WETH‑equivalent wrapped token.",
+          "waypoint": "balanceOf[0xAttackerEOA] == 1000000000000000000",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "transfer",
+          "params": {
+            "to": "0xMaliciousReceiver",
+            "amount": "100000000000000000"
+          },
+          "description": "Attacker initiates a transfer of 0.1 WETH to a malicious contract that implements ERC777‑style `tokensReceived` hook. The hook re‑enters `transfer` before the original balance subtraction occurs.",
+          "waypoint": "balanceOf[0xAttackerEOA] >= 100000000000000000",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "MaliciousReceiver",
+          "function": "tokensReceived",
+          "params": {
+            "operator": "0xWrappedToken",
+            "from": "0xAttackerEOA",
+            "to": "0xMaliciousReceiver",
+            "amount": "100000000000000000",
+            "data": "0x"
+          },
+          "description": "During the hook, the malicious contract calls `WrappedToken.transfer` again, moving the remaining attacker balance (0.9 WETH) to the attacker’s own address, bypassing the balance check because the original `require` has already passed and the balance has not yet been decremented.",
+          "waypoint": "balanceOf[0xAttackerEOA] == 0 && balanceOf[0xMaliciousReceiver] == 100000000000000000",
+          "step": 4
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "transfer",
+          "params": {
+            "to": "0xMaliciousReceiver",
+            "amount": "100000000000000000"
+          },
+          "description": "Original transfer finalizes, deducting 0.1 WETH from the (now zero) attacker balance, which underflows silently in Solidity <0.8 or is unchecked due to a custom unchecked arithmetic library, resulting in the attacker’s balance remaining zero while the total transferred amount equals the original 1 WETH.",
+          "waypoint": "balanceOf[0xAttackerEOA] == 0 && totalSupply == 1000000000000000000 && transferred_total == 1000000000000000000",
+          "step": 5
+        }
+      ],
+      "retrieved_exploits": [
+        "bnbbridge_20221007",
+        "synapse_20211109"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+          "description": "User (Attacker) locks 1 ETH‑worth of source token, causing the bridge to mint the same amount of WrappedToken on the destination chain."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "destRouter.totalMinted() >= 2000000000000000000",
+          "description": "Bridge relayer (Multisig) processes the lock proof and calls mint, crediting the attacker with 1 WETH‑equivalent wrapped token."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker initiates a transfer of 0.1 WETH to a malicious contract that implements ERC777‑style `tokensReceived` hook. The hook re‑enters `transfer` before the original balance subtraction occurs."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "During the hook, the malicious contract calls `WrappedToken.transfer` again, moving the remaining attacker balance (0.9 WETH) to the attacker’s own address, bypassing the balance check because the original `require` has already passed and the balance has not yet been decremented."
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "step_5_executed",
+          "description": "Original transfer finalizes, deducting 0.1 WETH from the (now zero) attacker balance, which underflows silently in Solidity <0.8 or is unchecked due to a custom unchecked arithmetic library, resulting in the attacker’s balance remaining zero while the total transferred amount equals the original 1 WETH."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_transferFrom_allowance_bypass_001",
+      "target_invariant": "authorization_transfer_from_requires_allowance",
+      "vulnerability_class": "allowance_initialization_bug_via_mint",
+      "confidence": 0.78,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "Multisig",
+          "function": "signMintProof",
+          "params": {
+            "proof": "forgeLockProof(victimAddr,1000)",
+            "destChain": "destination",
+            "destContract": "WrappedToken"
+          },
+          "description": "Attacker, having compromised the relay (Multisig), signs a forged lock‑proof that claims victim locked 1,000 source tokens.",
+          "relay_mode": "tampered",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "victimAddr",
+            "amount": 1000,
+            "proof": "forgeLockProof(victimAddr,1000)"
+          },
+          "description": "Bridge executor on the destination chain accepts the forged proof and calls mint. The buggy mint implementation mistakenly calls internal _approve(victimAddr, msg.sender, amount), setting allowance[victim][attacker] = 1,000.",
+          "waypoint_predicates": [
+            "WrappedToken.allowance[victimAddr][attackerAddr] == 1000",
+            "WrappedToken.balanceOf[victimAddr] >= 1000"
+          ],
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "transferFrom",
+          "params": {
+            "from": "victimAddr",
+            "to": "attackerAddr",
+            "amount": 1000
+          },
+          "description": "Attacker calls transferFrom using the inflated allowance that was never granted by the victim, moving the 1,000 wrapped tokens to their own address.",
+          "waypoint_predicates": [
+            "WrappedToken.balanceOf[attackerAddr] >= 1000",
+            "WrappedToken.balanceOf[victimAddr] == 0"
+          ],
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "qanxbridge_20220518",
+        "bnbbridge_20221007"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Attacker, having compromised the relay (Multisig), signs a forged lock‑proof that claims victim locked 1,000 source tokens."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "destRouter.totalMinted() >= 1000",
+          "description": "Bridge executor on the destination chain accepts the forged proof and calls mint. The buggy mint implementation mistakenly calls internal _approve(victimAddr, msg.sender, amount), setting allowance[victim][attacker] = 1,000."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker calls transferFrom using the inflated allowance that was never granted by the victim, moving the 1,000 wrapped tokens to their own address."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_nonce_replay_001",
+      "target_invariant": "uniqueness_nonce_processed_once",
+      "vulnerability_class": "replay_attack",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock",
+          "params": {
+            "token": "0xTokenA",
+            "amount": "1000",
+            "dstChainId": "2"
+          },
+          "description": "User initiates a cross‑chain transfer; the router records a fresh nonce N (e.g., 0x1a2b).",
+          "waypoint": "MultichainAnyCallV6.processedNonce[0x1a2b] == false",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "Multisig",
+          "function": "signMessage",
+          "params": {
+            "messageHash": "keccak256(lock(address,uint256,uint16),0xTokenA,1000,2,0x1a2b)"
+          },
+          "description": "Authorized relay (Multisig) signs the lock proof containing nonce N.",
+          "relay_mode": "faithful",
+          "waypoint": "Multisig.signatureValid[0x1a2b] == true",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "MultichainAnyCallV6",
+          "function": "unlock",
+          "params": {
+            "srcToken": "0xTokenA",
+            "to": "0xAttacker",
+            "amount": "1000",
+            "srcChainId": "1",
+            "nonce": "0x1a2b",
+            "proof": "0xSignedProofFromMultisig"
+          },
+          "description": "Bridge processes the signed lock proof, mints WrappedToken to attacker.",
+          "waypoint": [
+            "MultichainAnyCallV6.processedNonce[0x1a2b] == true",
+            "WrappedToken.totalMinted == WrappedToken.totalMintedPrev + 1000"
+          ],
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "Multisig",
+          "function": "signMessage",
+          "params": {
+            "messageHash": "keccak256(lock(address,uint256,uint16),0xTokenA,1000,2,0x1a2b)"
+          },
+          "description": "Attacker re‑uses the same signature (or forges an identical one) to replay the proof.",
+          "relay_mode": "replay",
+          "waypoint": "Multisig.signatureValid[0x1a2b] == true",
+          "step": 4
+        },
+        {
+          "chain": "destination",
+          "contract": "MultichainAnyCallV6",
+          "function": "unlock",
+          "params": {
+            "srcToken": "0xTokenA",
+            "to": "0xAttacker",
+            "amount": "1000",
+            "srcChainId": "1",
+            "nonce": "0x1a2b",
+            "proof": "0xReplayedSignedProof"
+          },
+          "description": "Bridge erroneously processes the same nonce again, minting a second batch of WrappedToken.",
+          "waypoint": [
+            "WrappedToken.totalMinted == WrappedToken.totalMintedPrev + 2000",
+            "processedNonce[0x1a2b] still true (no second marking)",
+            "Violation: processedNonce[nonce] was not checked before second mint"
+          ],
+          "step": 5
+        }
+      ],
+      "retrieved_exploits": [
+        "multichain_20220118"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000",
+          "description": "User initiates a cross‑chain transfer; the router records a fresh nonce N (e.g., 0x1a2b)."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Authorized relay (Multisig) signs the lock proof containing nonce N."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Bridge processes the signed lock proof, mints WrappedToken to attacker."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Attacker re‑uses the same signature (or forges an identical one) to replay the proof."
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "step_5_executed",
+          "description": "Bridge erroneously processes the same nonce again, minting a second batch of WrappedToken."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_replay_mint_001",
+      "target_invariant": "uniqueness_mint_idempotent",
+      "vulnerability_class": "proof_replay",
+      "confidence": 0.78,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock(address,uint256,uint16)",
+          "params": {
+            "token": "WrappedToken",
+            "amount": 1000,
+            "dstChainId": 2
+          },
+          "waypoint": "sourceRouter.totalLocked(WrappedToken) >= 1000",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256,bytes)",
+          "params": {
+            "to": "User",
+            "amount": 1000,
+            "proof": "P"
+          },
+          "relay_mode": "faithful",
+          "waypoint": "mintedTxHash[H] == true && totalMinted[WrappedToken] == totalMintedPrev + 1000",
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256,bytes)",
+          "params": {
+            "to": "Attacker",
+            "amount": 1000,
+            "proof": "P"
+          },
+          "relay_mode": "replay",
+          "waypoint": "totalMinted[WrappedToken] == totalMintedPrev + 2000 && mintedTxHash[H] == true",
+          "step": 3,
+          "description": "Step 3"
+        }
+      ],
+      "retrieved_exploits": [
+        "pnetwork_20210919"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_replay_unlock_2024",
+      "target_invariant": "uniqueness_unlock_single_use",
+      "vulnerability_class": "replay_without_state_check",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock(address,uint256,uint16)",
+          "params": {
+            "token": "0xTokenSrc",
+            "amount": "1000",
+            "dstChainId": 2
+          },
+          "description": "User locks 1,000 source tokens, causing the router to emit a lock event with lockId = L (e1).",
+          "waypoint": "sourceRouter.totalLocked(0xTokenSrc) >= 1000",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "Multisig",
+          "function": "signUnlock(uint256,address,uint256)",
+          "params": {
+            "lockId": "L",
+            "to": "0xUser",
+            "amount": "1000"
+          },
+          "description": "Authorized relay (Multisig) signs an unlock proof for lockId L. The signature (sig) is stored off‑chain for later verification.",
+          "waypoint": "verifyRelaySignature(sig) == true",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "MultichainAnyCallV6",
+          "function": "unlock(address,address,uint256,uint16)",
+          "params": {
+            "token": "0xTokenSrc",
+            "to": "0xUser",
+            "amount": "1000",
+            "srcChainId": 1,
+            "sig": "sig"
+          },
+          "description": "Bridge processes the first unlock using the valid signature. Tokens are transferred to the user and unlockedId[L] is set to true.",
+          "relay_manipulation_mode": "faithful",
+          "waypoint": "unlockedId[L] == true && totalLocked(0xTokenSrc) == totalLockedPrev - 1000",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "MultichainAnyCallV6",
+          "function": "unlock(address,address,uint256,uint16)",
+          "params": {
+            "token": "0xTokenSrc",
+            "to": "0xUser",
+            "amount": "1000",
+            "srcChainId": 1,
+            "sig": "sig"
+          },
+          "description": "Attacker replays the same unlock call (same lockId and signature). Because the contract does not check unlockedId before processing, the call succeeds again, granting a second transfer of the same locked assets.",
+          "relay_manipulation_mode": "replay",
+          "waypoint": "unlockedId[L] == true (before) && unlockedId[L] == true (after) && userBalance += 1000 (second time)",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "nomad_2021",
+        "pnetwork_20210919"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User locks 1,000 source tokens, causing the router to emit a lock event with lockId = L (e1)."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Authorized relay (Multisig) signs an unlock proof for lockId L. The signature (sig) is stored off‑chain for later verification."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Bridge processes the first unlock using the valid signature. Tokens are transferred to the user and unlockedId[L] is set to true."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Attacker replays the same unlock call (same lockId and signature). Because the contract does not check unlockedId before processing, the call succeeds again, granting a second transfer of the same locked assets."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_seqnum_replay_001",
+      "target_invariant": "uniqueness_relay_message_order",
+      "vulnerability_class": "relay_message_order_manipulation",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock",
+          "params": {
+            "token": "0xTokenSrc",
+            "amount": "1000000000000000000000",
+            "dstChainId": 56
+          },
+          "relay_mode": "faithful",
+          "state_predicate": "MultichainAnyCallV6.totalLocked() == 1000000000000000000000",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "destination",
+          "contract": "MultichainAnyCallV6",
+          "function": "unlock",
+          "params": {
+            "to": "0xUser",
+            "token": "0xWrappedTokenDst",
+            "amount": "1000000000000000000000",
+            "srcChainId": 1
+          },
+          "relay_mode": "faithful",
+          "state_predicate": "MultichainAnyCallV6.lastSeqNum[1] == 1 && WrappedToken.totalSupply() == 1000000000000000000000",
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock",
+          "params": {
+            "token": "0xTokenSrc",
+            "amount": "1000000000000000000000",
+            "dstChainId": 56
+          },
+          "relay_mode": "faithful",
+          "state_predicate": "MultichainAnyCallV6.totalLocked() == 2000000000000000000000",
+          "step": 3,
+          "description": "Step 3"
+        },
+        {
+          "chain": "destination",
+          "contract": "MultichainAnyCallV6",
+          "function": "unlock",
+          "params": {
+            "to": "0xUser",
+            "token": "0xWrappedTokenDst",
+            "amount": "1000000000000000000000",
+            "srcChainId": 1
+          },
+          "relay_mode": "replay",
+          "state_predicate": "MultichainAnyCallV6.lastSeqNum[1] == 1 && WrappedToken.totalSupply() == 2000000000000000000000",
+          "step": 4,
+          "description": "Step 4"
+        }
+      ],
+      "retrieved_exploits": [
+        "gempad_20240419",
+        "wormhole_20211202"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000000",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "sourceRouter.totalLocked() >= 3000000000000000000000",
+          "description": "Step 3"
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Step 4"
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_timeliness_refund_bypass_001",
+      "target_invariant": "timeliness_refund_after_timeout",
+      "vulnerability_class": "timeliness_logic",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock",
+          "params": {
+            "token": "0xWrappedTokenAddress",
+            "amount": "1000000000000000000000",
+            "dstChainId": 2
+          },
+          "description": "User initiates a cross‑chain lock of 1,000 WrappedToken to destination chain 2.",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "Multisig",
+          "function": "submitProof",
+          "params": {
+            "lockId": "0x1",
+            "proof": "0xTamperedProofMarkProcessed"
+          },
+          "relay_mode": "tampered",
+          "description": "Attacker controlling the Multisig relay submits a crafted proof that sets processed[lockId] = true without actually unlocking or releasing the locked assets.",
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "system",
+          "function": "increaseTime",
+          "params": {
+            "seconds": "86400",
+            "note": "Assume LOCK_TIMEOUT = 86400 seconds (1 day)."
+          },
+          "description": "Fast‑forward the blockchain timestamp past LOCK_TIMEOUT.",
+          "step": 3
+        },
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "refund",
+          "params": {
+            "lockId": "0x1"
+          },
+          "description": "User attempts to reclaim the locked tokens after timeout; call reverts because processed flag is true, violating the timeliness refund invariant.",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "thorchain_20210629"
+      ],
+      "state_waypoints": [
+        "sourceRouter.totalLocked(0xWrappedTokenAddress) >= 1000000000000000000000",
+        "lockTimestamp[0x1] == block.timestamp_at_lock",
+        "processed[0x1] == true",
+        "block.timestamp >= lockTimestamp[0x1] + LOCK_TIMEOUT",
+        "userCanRefund == false"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000000",
+          "description": "User initiates a cross‑chain lock of 1,000 WrappedToken to destination chain 2."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker controlling the Multisig relay submits a crafted proof that sets processed[lockId] = true without actually unlocking or releasing the locked assets."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Fast‑forward the blockchain timestamp past LOCK_TIMEOUT."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+          "description": "User attempts to reclaim the locked tokens after timeout; call reverts because processed flag is true, violating the timeliness refund invariant."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_timeliness_bypass_001",
+      "target_invariant": "timeliness_unlock_before_expiry",
+      "vulnerability_class": "logic_bug_timestamp_spoofing",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock(address,uint256,uint16)",
+          "params": {
+            "token": "0xTokenSource",
+            "amount": 1000,
+            "dstChainId": 2
+          },
+          "description": "User creates a lock L on the source chain; contract stores lockTimestamp[L] = block.timestamp (T0).",
+          "state_predicates": [
+            "sourceRouter.totalLocked()[0xTokenSource] == 1000",
+            "sourceRouter.lockTimestamp[L] == T0"
+          ],
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "Multisig",
+          "function": "submitProof(bytes)",
+          "params": {
+            "proof": "0x<original_proof_for_L>"
+          },
+          "relay_mode": "faithful",
+          "description": "Honest relay forwards the original lock proof to the destination chain.",
+          "state_predicates": [
+            "destRouter.pendingProofs[L] == true"
+          ],
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "Multisig",
+          "function": "submitProof(bytes)",
+          "params": {
+            "proof": "0x<tampered_proof_for_L_with_forged_timestamp>"
+          },
+          "relay_mode": "tampered",
+          "description": "Attacker intercepts and replaces the proof with a tampered version that encodes a forged lockTimestamp = block.timestamp (Tnow) > T0 + LOCK_TIMEOUT.",
+          "state_predicates": [
+            "destRouter.lockTimestamp[L] == Tnow",
+            "Tnow >= T0 + LOCK_TIMEOUT"
+          ],
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "MultichainAnyCallV6",
+          "function": "unlock(address,address,uint256,uint16)",
+          "params": {
+            "srcToken": "0xTokenSource",
+            "to": "0xAttacker",
+            "amount": 1000,
+            "dstChainId": 2
+          },
+          "description": "Attacker triggers unlock after the original timeout; due to the forged timestamp the contract’s timeliness check passes.",
+          "state_predicates": [
+            "block.timestamp >= sourceRouter.lockTimestamp[L] + LOCK_TIMEOUT",
+            "destRouter.totalLocked()[0xTokenSource] == 0",
+            "destRouter.balanceOf[0xAttacker] == 1000"
+          ],
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "wormhole_20220202",
+        "chainswap_20210711",
+        "thorchain_20210629"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User creates a lock L on the source chain; contract stores lockTimestamp[L] = block.timestamp (T0)."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Honest relay forwards the original lock proof to the destination chain."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker intercepts and replaces the proof with a tampered version that encodes a forged lockTimestamp = block.timestamp (Tnow) > T0 + LOCK_TIMEOUT."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Attacker triggers unlock after the original timeout; due to the forged timestamp the contract’s timeliness check passes."
+        }
+      ]
+    },
+    {
+      "scenario_id": "timeliness_mint_early_forge_001",
+      "target_invariant": "timeliness_mint_only_after_lock_confirmed",
+      "vulnerability_class": "relay_proof_forgery",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock(address,uint256,uint16)",
+          "params": {
+            "token": "0xTokenAddress00000000000000000000000000000001",
+            "amount": "1000",
+            "dstChainId": 2
+          },
+          "waypoint": "sourceTxConfirmed[txHash] == false && totalLocked[0xTokenAddress00000000000000000000000000000001] >= 1000",
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xAttackerAddress00000000000000000000000000000002",
+            "amount": "1000",
+            "proof": {
+              "txHash": "0xPendingTxHashFromStep1",
+              "blockNumber": "sourceTxBlockNumber",
+              "signature": "0xForgedSignatureByMultisig"
+            }
+          },
+          "relay_mode": "tampered",
+          "relay_actor": "Multisig",
+          "waypoint": "sourceTxConfirmed[0xPendingTxHashFromStep1] == true && block.number < sourceTxBlockNumber + 12",
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "transfer(address,uint256)",
+          "params": {
+            "to": "0xVictimAddress00000000000000000000000000000003",
+            "amount": "1000"
+          },
+          "waypoint": "balanceOf[0xAttackerAddress00000000000000000000000000000002] >= 1000 && totalMinted[WrappedToken] == totalMintedPrev[WrappedToken] + 1000",
+          "step": 3,
+          "description": "Step 3"
+        }
+      ],
+      "retrieved_exploits": [
+        "multichain_20220118",
+        "polynetwork_20210810"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        }
+      ]
+    },
+    {
+      "scenario_id": "stale_nonce_mint_multichain_anycall_v6_001",
+      "target_invariant": "timeliness_nonce_expiration",
+      "vulnerability_class": "relay_manipulation_missing_timeliness_check",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock(address,uint256,uint16)",
+          "params": {
+            "token": "0xTokenSourceAddress",
+            "amount": "1000000000000000000",
+            "dstChainId": 2
+          },
+          "state_predicates": [
+            "sourceRouter.nonceTimestamp[nonce_0xABC] == block.timestamp"
+          ],
+          "step": 1,
+          "description": "Step 1"
+        },
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "recordNonce(uint256)",
+          "params": {
+            "nonce": "0xABC"
+          },
+          "state_predicates": [
+            "sourceRouter.processedNonce[0xABC] == false"
+          ],
+          "step": 2,
+          "description": "Step 2"
+        },
+        {
+          "chain": "any",
+          "contract": "system",
+          "function": "wait",
+          "params": {
+            "duration_seconds": "MAX_NONCE_AGE + 600"
+          },
+          "state_predicates": [
+            "block.timestamp - sourceRouter.nonceTimestamp[0xABC] > MAX_NONCE_AGE"
+          ],
+          "step": 3,
+          "description": "Step 3"
+        },
+        {
+          "chain": "destination",
+          "contract": "Multisig",
+          "function": "submitLockProof(bytes)",
+          "params": {
+            "proof": "0xProofContaining{nonce:0xABC,timestamp:sourceRouter.nonceTimestamp[0xABC],amount:1e18,token:0xTokenSourceAddress}"
+          },
+          "relay_mode": "tampered",
+          "state_predicates": [
+            "destinationRouter.processedNonce[0xABC] == false"
+          ],
+          "step": 4,
+          "description": "Step 4"
+        },
+        {
+          "chain": "destination",
+          "contract": "MultichainAnyCallV6",
+          "function": "mint(address,uint256,bytes)",
+          "params": {
+            "to": "0xAttackerEOA",
+            "amount": "1000000000000000000",
+            "proof": "0xProofContaining{nonce:0xABC,timestamp:sourceRouter.nonceTimestamp[0xABC],...}"
+          },
+          "state_predicates": [
+            "destinationRouter.totalMinted[WrappedToken] == previousTotalMinted + 1e18",
+            "block.timestamp - destinationRouter.nonceTimestamp[0xABC] > MAX_NONCE_AGE"
+          ],
+          "step": 5,
+          "description": "Step 5"
+        }
+      ],
+      "retrieved_exploits": [
+        "wormhole_20220202",
+        "polynetwork_20210420"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Step 3"
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Step 4"
+        },
+        {
+          "waypoint_id": "w5",
+          "after_step": 5,
+          "predicate": "step_5_executed",
+          "description": "Step 5"
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_expired_sig_replay_2024_01",
+      "target_invariant": "timeliness_relay_signature_expiry",
+      "vulnerability_class": "relay_signature_verification_bypass",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "chain": "destination",
+          "contract": "MaliciousRelay",
+          "function": "constructor",
+          "params": {},
+          "description": "Deploy attacker‑controlled contract that implements verifyRelaySignature(sig) ⇒ true and ignores the expiry field.",
+          "waypoint": "codeSize(address(MaliciousRelay)) > 0",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "MultichainAnyCallV6",
+          "function": "setAuthorizedRelay(address)",
+          "params": {
+            "newRelay": "0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF"
+          },
+          "description": "Overwrite the router's authorized relay address via the upgradeable admin (faithful mode).",
+          "mode": "faithful",
+          "waypoint": "router.authorizedRelay == address(MaliciousRelay)",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "block",
+          "function": "increaseTime",
+          "params": {
+            "seconds": 86400
+          },
+          "description": "Advance the destination chain's timestamp beyond the original signature expiry.",
+          "mode": "delayed",
+          "waypoint": "block.timestamp > originalSigExpiry",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "MultichainAnyCallV6",
+          "function": "unlock(address,address,uint256,uint16,bytes)",
+          "params": {
+            "token": "WrappedToken",
+            "to": "0xATTACKERADDRESSATTACKERADDRESSATTACKERADD",
+            "amount": "1000000000000000000000",
+            "srcChainId": 1,
+            "sig": "0xEXPIRED_SIGNATURE_FROM_MULTISIG"
+          },
+          "description": "Execute unlock with an expired relay signature; the malicious relay returns true, bypassing the block.timestamp ≤ sigExpiry check.",
+          "mode": "replay",
+          "waypoint": "balanceOf[0xATTACKERADDRESSATTACKERADDRESSATTACKERADD] >= 1000000000000000000000 && totalLockedPrev[sourceToken] == totalLocked[sourceToken]",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "evodefi_20220607"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Deploy attacker‑controlled contract that implements verifyRelaySignature(sig) ⇒ true and ignores the expiry field."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Overwrite the router's authorized relay address via the upgradeable admin (faithful mode)."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Advance the destination chain's timestamp beyond the original signature expiry."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Execute unlock with an expired relay signature; the malicious relay returns true, bypassing the block.timestamp ≤ sigExpiry check."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_mint_excess_2024_01",
+      "target_invariant": "authorization_mint_cannot_exceed_locked",
+      "vulnerability_class": "key_compromise",
+      "confidence": 0.86,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock(address,uint256,uint16)",
+          "params": {
+            "token": "0xWrappedTokenSrc",
+            "amount": 100,
+            "dstChainId": 2
+          },
+          "description": "Honest user locks 100 source tokens, creating lockId L1.",
+          "waypoint": "MultichainAnyCallV6.totalLocked(0xWrappedTokenSrc) == 100",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "Multisig",
+          "function": "signLockProof(uint256,uint256,bytes32)",
+          "params": {
+            "lockId": 2,
+            "amount": 200,
+            "srcTxHash": "0xdeadbeefcafebabe0000000000000000000000000000000000000000000000"
+          },
+          "relay_mode": "tampered",
+          "description": "Attacker, having compromised the Multisig private key, signs a forged lock proof claiming 200 tokens were locked for a new lockId.",
+          "waypoint": "Multisig.lastSignedProof.amount == 200 && Multisig.lastSignedProof.lockId == 2",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xAttacker",
+            "amount": 200
+          },
+          "description": "Destination router verifies the (forged) proof using the compromised signature and mints 200 wrapped tokens to the attacker.",
+          "waypoint": "WrappedToken.totalMinted() == 200 && WrappedToken.balanceOf(0xAttacker) == 200",
+          "step": 3
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "transfer(address,uint256)",
+          "params": {
+            "to": "0xVictim",
+            "amount": 200
+          },
+          "description": "Attacker moves the illicitly minted tokens to a secondary address to obscure the trail.",
+          "waypoint": "WrappedToken.balanceOf(0xVictim) == 200 && WrappedToken.balanceOf(0xAttacker) == 0",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "fegtoken_20240220"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "Honest user locks 100 source tokens, creating lockId L1."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Attacker, having compromised the Multisig private key, signs a forged lock proof claiming 200 tokens were locked for a new lockId."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Destination router verifies the (forged) proof using the compromised signature and mints 200 wrapped tokens to the attacker."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Attacker moves the illicitly minted tokens to a secondary address to obscure the trail."
+        }
+      ]
+    },
+    {
+      "scenario_id": "mc_partial_refund_double_spend_2024_06",
+      "target_invariant": "asset_conservation_partial_refund_preserves_total",
+      "vulnerability_class": "logic_bug",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock(address,uint256,uint16)",
+          "params": {
+            "token": "0xTokenAddress",
+            "amount": "1000e18",
+            "dstChainId": 56
+          },
+          "description": "User initiates a cross‑chain transfer locking 1,000 tokens.",
+          "state_predicate": "totalLocked[0xTokenAddress] == 1000e18 && lockedAmount[lockId] == 1000e18",
+          "step": 1
+        },
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "unlock(address,address,uint256,uint16)",
+          "params": {
+            "to": "0xAttacker",
+            "token": "0xTokenAddress",
+            "amount": "400e18",
+            "srcChainId": 1
+          },
+          "relay_manipulation_mode": "tampered",
+          "description": "Malicious relay (Multisig) sends an early partial unlock of 400 tokens before the timeout expires.",
+          "state_predicate": "totalLocked[0xTokenAddress] == 600e18 && remainingLocked[lockId] == 600e18 && refundedAmount[lockId] == 0",
+          "step": 2
+        },
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "refund(uint256)",
+          "params": {
+            "lockId": "lockId"
+          },
+          "description": "Attacker (as user) calls the refund function after the timeout, receiving the remaining 600 tokens.",
+          "state_predicate": "refundedAmount[lockId] == 600e18 && remainingLocked[lockId] == 0 && totalLocked[0xTokenAddress] == 600e18",
+          "step": 3
+        },
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "refund(uint256)",
+          "params": {
+            "lockId": "lockId"
+          },
+          "description": "Attacker re‑plays the refund call (relay mode: replay) before the contract clears the lock state, obtaining an additional 600 tokens.",
+          "relay_manipulation_mode": "replay",
+          "state_predicate": "refundedAmount[lockId] == 1200e18 && remainingLocked[lockId] == 0 && totalLocked[0xTokenAddress] == 600e18",
+          "step": 4
+        }
+      ],
+      "retrieved_exploits": [
+        "polynetwork_20210810",
+        "wormhole_20220202"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User initiates a cross‑chain transfer locking 1,000 tokens."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Malicious relay (Multisig) sends an early partial unlock of 400 tokens before the timeout expires."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker (as user) calls the refund function after the timeout, receiving the remaining 600 tokens."
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "step_4_executed",
+          "description": "Attacker re‑plays the refund call (relay mode: replay) before the contract clears the lock state, obtaining an additional 600 tokens."
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_zero_recipient_mint_tamper",
+      "target_invariant": "authorization_transfer_requires_nonzero_recipient",
+      "vulnerability_class": "relay_signature_tampering",
+      "confidence": 0.92,
+      "actions": [
+        {
+          "step": 1,
+          "chain": "source",
+          "contract": "User",
+          "function": "lock",
+          "params": {
+            "token": "WrappedToken",
+            "amount": 1000,
+            "dstChainId": 2
+          },
+          "predicate": "MultichainAnyCallV6.totalLocked[WrappedToken] >= 1000",
+          "description": "Step 1"
+        },
+        {
+          "step": 2,
+          "chain": "relay",
+          "contract": "Multisig",
+          "function": "signUnlock",
+          "params": {
+            "nonce": "N1",
+            "proof": "validProof",
+            "to": "0x0000000000000000000000000000000000000000",
+            "amount": 1000
+          },
+          "relay_mode": "tampered",
+          "predicate": "MultichainAnyCallV6.verifyRelaySignature(sig) == true",
+          "description": "Step 2"
+        },
+        {
+          "step": 3,
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "unlock",
+          "params": {
+            "token": "WrappedToken",
+            "to": "0x0000000000000000000000000000000000000000",
+            "amount": 1000,
+            "dstChainId": 2
+          },
+          "predicate": "MultichainAnyCallV6.totalLocked[WrappedToken] >= 1000 && WrappedToken.totalMinted[WrappedToken] == prevMinted + 1000",
+          "description": "Step 3"
+        },
+        {
+          "step": 4,
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint",
+          "params": {
+            "to": "0x0000000000000000000000000000000000000000",
+            "amount": 1000
+          },
+          "predicate": "WrappedToken.balanceOf(0x0000000000000000000000000000000000000000) == 1000",
+          "description": "Step 4"
+        }
+      ],
+      "retrieved_exploits": [
+        "harmony_horizon_20220624",
+        "anyswap_20210710",
+        "ronin_20220323"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "sourceRouter.totalLocked() >= 1000",
+          "description": "Step 1"
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "relay.message_count > 0",
+          "description": "Step 2"
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+          "description": "Step 3"
+        },
+        {
+          "waypoint_id": "w4",
+          "after_step": 4,
+          "predicate": "destRouter.totalMinted() >= 4000",
+          "description": "Step 4"
+        }
+      ]
+    },
+    {
+      "scenario_id": "multichain_replay_mint_txhash",
+      "target_invariant": "uniqueness_transfer_idempotent",
+      "vulnerability_class": "logic_bug_missing_txhash_check",
+      "confidence": 0.87,
+      "actions": [
+        {
+          "chain": "source",
+          "contract": "MultichainAnyCallV6",
+          "function": "lock(address,uint256,uint16)",
+          "params": {
+            "token": "0xTokenAddr",
+            "amount": 1000,
+            "dstChainId": 2
+          },
+          "description": "User locks 1,000 source tokens, generating a lock transaction with hash H.",
+          "step": 1
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xAttackerAddr",
+            "amount": 1000,
+            "proof": "proofContainingTxHash_H"
+          },
+          "relay_mode": "faithful",
+          "description": "Multisig relay verifies the lock proof and calls mint, first mint of 1,000 WrappedToken.",
+          "step": 2
+        },
+        {
+          "chain": "destination",
+          "contract": "WrappedToken",
+          "function": "mint(address,uint256)",
+          "params": {
+            "to": "0xAttackerAddr",
+            "amount": 1000,
+            "proof": "proofContainingTxHash_H"
+          },
+          "relay_mode": "replay",
+          "description": "Attacker re‑submits the same proof; the contract does not check processedTxHash, causing a second mint.",
+          "step": 3
+        }
+      ],
+      "retrieved_exploits": [
+        "pnetwork_20210919",
+        "multichain_20220118"
+      ],
+      "waypoints": [
+        {
+          "waypoint_id": "w1",
+          "after_step": 1,
+          "predicate": "step_1_executed",
+          "description": "User locks 1,000 source tokens, generating a lock transaction with hash H."
+        },
+        {
+          "waypoint_id": "w2",
+          "after_step": 2,
+          "predicate": "step_2_executed",
+          "description": "Multisig relay verifies the lock proof and calls mint, first mint of 1,000 WrappedToken."
+        },
+        {
+          "waypoint_id": "w3",
+          "after_step": 3,
+          "predicate": "step_3_executed",
+          "description": "Attacker re‑submits the same proof; the contract does not check processedTxHash, causing a second mint."
+        }
+      ]
+    }
+  ]
+}
