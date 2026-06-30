@@ -175,8 +175,16 @@ class AttackScenarioGenerator:
             except (TypeError, ValueError):
                 action["step"] = idx
             action["chain"] = str(action.get("chain", "destination")).lower()
+            # Reconcile field-name variants across backends so the Rust fuzzer
+            # always sees `params` (Gemini emits `parameters`/`args`; without
+            # this the call args are dropped and the fuzzer falls back to
+            # narrative "sim" mode -> 0 executed basic blocks).
             if not isinstance(action.get("params"), dict):
-                action["params"] = {}
+                alt = action.get("parameters") or action.get("args") or action.get("inputs")
+                action["params"] = alt if isinstance(alt, dict) else {}
+            # carry caller if the backend specifies one (Gemini uses `caller`)
+            if action.get("caller") and not action.get("from"):
+                action["from"] = action["caller"]
             action.setdefault("description", f"Step {action['step']}")
             normalized_actions.append(action)
         data["actions"] = normalized_actions
