@@ -1,1456 +1,1496 @@
 {
-  "bridge_name": "wormhole",
-  "scenarios": [
+ "bridge_name": "wormhole",
+ "scenarios": [
+  {
+   "scenario_id": "wormhole_reinitialization_fake_core_01",
+   "target_invariant": "auth_mint_requires_valid_vaa",
+   "vulnerability_class": "improper_initialization",
+   "confidence": 0.8,
+   "description": "An attacker exploits a misconfigured or re-callable `initialize` function on the TokenBridge contract to replace the legitimate Wormhole Core contract address with a malicious one. The malicious core contract's `verifyVAA` function always returns true, allowing the attacker to forge a VAA and mint an arbitrary amount of any wrapped asset without valid guardian signatures, directly violating the VAA verification requirement.",
+   "actions": [
     {
-      "scenario_id": "wormhole_reinitialization_fake_core_01",
-      "target_invariant": "auth_mint_requires_valid_vaa",
-      "vulnerability_class": "improper_initialization",
-      "confidence": 0.8,
-      "description": "An attacker exploits a misconfigured or re-callable `initialize` function on the TokenBridge contract to replace the legitimate Wormhole Core contract address with a malicious one. The malicious core contract's `verifyVAA` function always returns true, allowing the attacker to forge a VAA and mint an arbitrary amount of any wrapped asset without valid guardian signatures, directly violating the VAA verification requirement.",
-      "actions": [
-        {
-          "step": 1,
-          "chain": "destination",
-          "action_type": "deploy",
-          "contract": "FakeWormholeCore",
-          "description": "Attacker deploys a malicious contract that mimics the `WormholeCore` interface. Its `parseAndVerifyVAA` function is hardcoded to always return a parsed (but fake) VAA struct and a `true` validity flag.",
-          "waypoint": {
-            "predicate": "FakeWormholeCore.address != address(0)"
-          },
-          "params": {}
-        },
-        {
-          "step": 2,
-          "chain": "destination",
-          "action_type": "call",
-          "actor": "User",
-          "contract": "TokenBridge",
-          "function": "initialize",
-          "parameters": {
-            "_wormhole": "FakeWormholeCore.address"
-          },
-          "description": "Attacker, acting as a regular user, calls a publicly-exposed `initialize` function on the already-deployed TokenBridge contract. This overwrites the legitimate Wormhole Core address with the attacker's malicious contract address.",
-          "waypoint": {
-            "predicate": "TokenBridge.wormhole() == FakeWormholeCore.address"
-          },
-          "params": {}
-        },
-        {
-          "step": 3,
-          "chain": "offchain",
-          "action_type": "construct",
-          "actor": "User",
-          "description": "Attacker crafts a byte array for a fake VAA. The payload specifies a transfer of 120,000 wETH to the attacker's address (t.recipient). The signatures and hash are irrelevant as they will not be cryptographically checked.",
-          "parameters": {
-            "malicious_vaa_bytes": "ENCODE(VAA{payload: Transfer{amount: 120000e18, token: WETH_ADDR, recipient: t.recipient}})"
-          },
-          "params": {}
-        },
-        {
-          "step": 4,
-          "chain": "destination",
-          "action_type": "call",
-          "actor": "User",
-          "contract": "TokenBridge",
-          "function": "completeTransfer",
-          "parameters": {
-            "vm": "malicious_vaa_bytes"
-          },
-          "description": "Attacker submits the forged VAA to the `completeTransfer` function. The TokenBridge calls `parseAndVerifyVAA` on the `FakeWormholeCore`, which returns true. The bridge then proceeds to mint 120,000 wETH to the attacker's address.",
-          "waypoint": {
-            "predicate": "WrappedAsset('WETH_ADDR').balanceOf(t.recipient) >= 120000000000000000000000"
-          },
-          "params": {}
-        }
-      ],
-      "retrieved_exploits": [
-        "polynetwork_20210810",
-        "wormhole_20220202",
-        "chainswap_20210711"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker deploys a malicious contract that mimics the `WormholeCore` interface. Its `parseAndVerifyVAA` function is hardcoded to always return a parsed (but fake) VAA struct and a `true` validity flag."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker, acting as a regular user, calls a publicly-exposed `initialize` function on the already-deployed TokenBridge contract. This overwrites the legitimate Wormhole Core address with the attacker's malicious contract address."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker crafts a byte array for a fake VAA. The payload specifies a transfer of 120,000 wETH to the attacker's address (t.recipient). The signatures and hash are irrelevant as they will not be cryptographically checked."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker submits the forged VAA to the `completeTransfer` function. The TokenBridge calls `parseAndVerifyVAA` on the `FakeWormholeCore`, which returns true. The bridge then proceeds to mint 120,000 wETH to the attacker's address."
-        }
-      ]
+     "step": 1,
+     "chain": "destination",
+     "action_type": "deploy",
+     "contract": "FakeWormholeCore",
+     "description": "Attacker deploys a malicious contract that mimics the `WormholeCore` interface. Its `parseAndVerifyVAA` function is hardcoded to always return a parsed (but fake) VAA struct and a `true` validity flag.",
+     "waypoint": {
+      "predicate": "FakeWormholeCore.address != address(0)"
+     },
+     "params": {}
     },
     {
-      "scenario_id": "s2_signature_forgery_wormhole",
-      "target_invariant": "auth_tokenbridge_is_minter",
-      "vulnerability_class": "signature_forgery",
-      "confidence": 0.75,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "relay",
-          "action": "tamper",
-          "params": {
-            "field": "signatures",
-            "value": "0xforged"
-          },
-          "description": "Inject forged guardian/validator signatures (Wormhole-style)"
-        },
-        {
-          "step": 2,
-          "chain": "destination",
-          "contract": "TokenBridge",
-          "function": "verifyAndExecute",
-          "params": {
-            "amount": "2666000000000000000000"
-          },
-          "description": "Submit forged signature bundle to destination"
-        }
-      ],
-      "retrieved_exploits": [
-        "synapse_20211109",
-        "chainswap_20210711",
-        "ronin_20220323"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "relay.pendingMessage.amount != sourceRouter.deposits(nonce).amount",
-          "description": "Inject forged guardian/validator signatures (Wormhole-style)"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "destRouter.totalMinted() >= 2666000000000000000000",
-          "description": "Submit forged signature bundle to destination"
-        }
-      ]
+     "step": 2,
+     "chain": "destination",
+     "action_type": "call",
+     "actor": "User",
+     "contract": "TokenBridge",
+     "function": "initialize",
+     "parameters": {
+      "_wormhole": "FakeWormholeCore.address"
+     },
+     "description": "Attacker, acting as a regular user, calls a publicly-exposed `initialize` function on the already-deployed TokenBridge contract. This overwrites the legitimate Wormhole Core address with the attacker's malicious contract address.",
+     "waypoint": {
+      "predicate": "TokenBridge.wormhole() == FakeWormholeCore.address"
+     },
+     "params": {
+      "_wormhole": "FakeWormholeCore.address"
+     }
     },
     {
-      "scenario_id": "wormhole_reentrancy_double_mint_01",
-      "target_invariant": "uniqueness_vaa_hash_consumed_once",
-      "vulnerability_class": "reentrancy",
-      "confidence": 0.9,
-      "description": "A re-entrancy attack exploits a Checks-Effects-Interactions vulnerability in the `completeTransfer` function. If the function transfers tokens (the 'Interaction') before updating the `completed` VAA map (the 'Effect'), an attacker can re-enter the function from a malicious recipient contract's token-receipt hook. This allows them to bypass the uniqueness check and mint tokens a second time within the same transaction, effectively doubling their bridged assets.",
-      "actions": [
-        {
-          "chain": "destination",
-          "actor": "User",
-          "action": "call",
-          "contract": "TokenBridge",
-          "function": "completeTransfer",
-          "params": {
-            "encodedVM": "VAA_BYTES_TO_ATTACKER_CONTRACT"
-          },
-          "description": "Attacker initiates the transfer with a valid VAA. The VAA's recipient is a malicious contract (`AttackerContract`) designed with a re-entrancy hook (e.g., via ERC777 `tokensReceived`).",
-          "step": 1
-        },
-        {
-          "chain": "destination",
-          "actor": "AttackerContract",
-          "action": "call",
-          "contract": "TokenBridge",
-          "function": "completeTransfer",
-          "params": {
-            "encodedVM": "VAA_BYTES_TO_ATTACKER_CONTRACT"
-          },
-          "description": "During the `mint` call within the initial `completeTransfer`, the `WrappedAsset` token triggers a callback to `AttackerContract`. This contract immediately re-enters `completeTransfer` with the same VAA.",
-          "step": 2
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker initiates the transfer with a valid VAA. The VAA's recipient is a malicious contract (`AttackerContract`) designed with a re-entrancy hook (e.g., via ERC777 `tokensReceived`)."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "During the `mint` call within the initial `completeTransfer`, the `WrappedAsset` token triggers a callback to `AttackerContract`. This contract immediately re-enters `completeTransfer` with the same VAA."
-        }
-      ],
-      "retrieved_exploits": [
-        "gempad_20240419",
-        "synapse_20211109",
-        "pgala_20221103"
-      ]
+     "step": 3,
+     "chain": "offchain",
+     "action_type": "construct",
+     "actor": "User",
+     "description": "Attacker crafts a byte array for a fake VAA. The payload specifies a transfer of 120,000 wETH to the attacker's address (t.recipient). The signatures and hash are irrelevant as they will not be cryptographically checked.",
+     "parameters": {
+      "malicious_vaa_bytes": "ENCODE(VAA{payload: Transfer{amount: 120000e18, token: WETH_ADDR, recipient: t.recipient}})"
+     },
+     "params": {
+      "malicious_vaa_bytes": "ENCODE(VAA{payload: Transfer{amount: 120000e18, token: WETH_ADDR, recipient: t.recipient}})"
+     }
     },
     {
-      "scenario_id": "wormhole_native_transfer_replay_01",
-      "target_invariant": "uniqueness_completed_map_set_after_transfer",
-      "vulnerability_class": "logic_bug",
-      "confidence": 0.7,
-      "description": "A logic bug in a special code path for native asset transfers within the TokenBridge's `completeTransfer` function fails to mark the VAA as completed after a successful transfer. This allows an attacker to replay the same VAA multiple times to drain the bridge of its native asset reserves.",
-      "actions": [
-        {
-          "action_id": "1",
-          "chain": "source",
-          "actor": "Attacker",
-          "target": {
-            "node_id": "TokenBridge",
-            "function": "transferTokens"
-          },
-          "parameters": {
-            "token": "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",
-            "amount": "10000000000000000000",
-            "recipientChain": 2,
-            "recipient": "attacker_address"
-          },
-          "description": "Attacker locks 10 native ETH on the source chain. The Wormhole Guardians faithfully observe this and sign a VAA (let's call it `vaa_1`).",
-          "waypoints": [
-            {
-              "type": "predicate",
-              "value": "exists(signed_vaa_1)",
-              "comment": "A valid, signed VAA for the 10 ETH transfer is now available to the attacker."
-            }
-          ],
-          "step": 1,
-          "params": {}
-        },
-        {
-          "action_id": "2",
-          "chain": "destination",
-          "actor": "Attacker",
-          "target": {
-            "node_id": "TokenBridge",
-            "function": "completeTransfer"
-          },
-          "parameters": {
-            "vm": "signed_vaa_1"
-          },
-          "description": "Attacker submits `vaa_1`. The bridge's native asset logic is triggered, transferring 10 wrapped native tokens to the attacker but, due to a bug, it fails to set the completion flag.",
-          "waypoints": [
-            {
-              "type": "predicate",
-              "value": "ERC20(WrappedNativeAsset).balanceOf(attacker_address) > initial_balance",
-              "comment": "Attacker's balance of the wrapped native asset has increased."
-            },
-            {
-              "type": "predicate",
-              "value": "TokenBridge.completedTransfers(hash(vaa_1)) == false",
-              "comment": "CRITICAL: The VAA hash is NOT marked as completed, violating the invariant's post-condition."
-            }
-          ],
-          "step": 2,
-          "params": {}
-        },
-        {
-          "action_id": "3",
-          "chain": "destination",
-          "actor": "Attacker",
-          "target": {
-            "node_id": "TokenBridge",
-            "function": "completeTransfer"
-          },
-          "parameters": {
-            "vm": "signed_vaa_1"
-          },
-          "description": "Attacker replays the same VAA. The replay check `!completed[hash]` passes because the flag was never set. Attacker receives another 10 tokens, doubling their funds from a single deposit.",
-          "waypoints": [
-            {
-              "type": "predicate",
-              "value": "ERC20(WrappedNativeAsset).balanceOf(attacker_address) >= initial_balance + 20e18",
-              "comment": "Attacker has now been credited twice for a single deposit."
-            },
-            {
-              "type": "predicate",
-              "value": "TokenBridge.completedTransfers(hash(vaa_1)) == false",
-              "comment": "The completion flag is still not set, allowing for further replays."
-            }
-          ],
-          "step": 3,
-          "params": {}
-        }
-      ],
-      "retrieved_exploits": [
-        "thorchain_20210629"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 10 native ETH on the source chain. The Wormhole Guardians faithfully observe this and sign a VAA (let's call it `vaa_1`)."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker submits `vaa_1`. The bridge's native asset logic is triggered, transferring 10 wrapped native tokens to the attacker but, due to a bug, it fails to set the completion flag."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker replays the same VAA. The replay check `!completed[hash]` passes because the flag was never set. Attacker receives another 10 tokens, doubling their funds from a single deposit."
-        }
-      ]
-    },
-    {
-      "scenario_id": "wormhole_unauth_mint_proxy_upgrade_01",
-      "title": "Unauthorized Mint via Malicious Upgrade of Wrapped Asset Proxy",
-      "description": "An attacker gains administrative control of the upgradeable WrappedAsset proxy contract. They upgrade it to a malicious implementation where the `mint` function ignores the VAA amount and mints a massive number of tokens. A subsequent legitimate, small transfer is then used to trigger this malicious mint, breaking asset conservation.",
-      "target_invariant": "asset_conservation_mint_amount_matches_vaa",
-      "vulnerability_class": "access_control",
-      "confidence": 0.9,
-      "retrieved_exploits": [
-        "pGALA_20221103",
-        "ronin_20220323",
-        "wormhole_20220202"
-      ],
-      "context_atg": {
-        "nodes": [
-          {
-            "node_id": "MaliciousWrappedAssetImpl",
-            "node_type": "contract",
-            "chain": "destination",
-            "address": "attacker_controlled_contract",
-            "functions": [
-              "mint(address,uint256)"
-            ]
-          }
-        ],
-        "edges": []
-      },
-      "actions": [
-        {
-          "action_type": "tx",
-          "chain": "destination",
-          "actor": "attacker",
-          "contract_node_id": "MaliciousWrappedAssetImpl",
-          "function_name": "constructor",
-          "parameters": [],
-          "description": "Attacker deploys a malicious implementation of the WrappedAsset contract. The mint() function in this implementation ignores the 'amount' parameter and mints a fixed, large number of tokens (e.g., 10^9 tokens).",
-          "waypoint": "MaliciousWrappedAssetImpl.is_deployed == true",
-          "step": 1,
-          "params": {}
-        },
-        {
-          "action_type": "tx",
-          "chain": "destination",
-          "actor": "attacker",
-          "contract_node_id": "WrappedAsset",
-          "function_name": "upgradeTo",
-          "parameters": [
-            {
-              "name": "newImplementation",
-              "value": "MaliciousWrappedAssetImpl.address"
-            }
-          ],
-          "description": "Attacker, having previously gained ownership of the WrappedAsset proxy (e.g., via a compromised private key or separate governance exploit), upgrades its implementation to the malicious contract.",
-          "waypoint": "implementation(WrappedAsset.address) == MaliciousWrappedAssetImpl.address",
-          "step": 2,
-          "params": {}
-        },
-        {
-          "action_type": "relay",
-          "relay_node_id": "Guardian",
-          "mode": "faithful",
-          "data": {
-            "description": "VAA for a transfer of 1 wei of the token to the attacker's address on the destination chain.",
-            "payload": {
-              "amount": 1,
-              "tokenAddress": "...",
-              "tokenChain": "...",
-              "to": "attacker.address",
-              "toChain": "destination",
-              "fee": 0
-            }
-          },
-          "description": "A valid VAA is generated by the Guardians for a legitimate 1 wei transfer initiated by the attacker on a source chain. This VAA will serve as the trigger for the exploit.",
-          "waypoint": "vaa.payload.amount == 1 && vaa.payload.to == attacker.address",
-          "step": 3,
-          "chain": "destination",
-          "params": {}
-        },
-        {
-          "action_type": "tx",
-          "chain": "destination",
-          "actor": "attacker",
-          "contract_node_id": "TokenBridge",
-          "function_name": "completeTransfer",
-          "parameters": [
-            {
-              "name": "vm",
-              "value": "bytes(vaa_from_previous_step)"
-            }
-          ],
-          "description": "Attacker calls completeTransfer with the valid VAA. The TokenBridge contract validates the VAA and calls mint(attacker.address, 1) on the WrappedAsset contract, which is now the malicious proxy. The malicious logic executes, minting a massive quantity of tokens to the attacker.",
-          "waypoint": "WrappedAsset.balanceOf(attacker.address) > 1000000000000000000000000000",
-          "step": 4,
-          "params": {}
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker deploys a malicious implementation of the WrappedAsset contract. The mint() function in this implementation ignores the 'amount' parameter and mints a fixed, large number of tokens (e.g., 10^9 tokens)."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker, having previously gained ownership of the WrappedAsset proxy (e.g., via a compromised private key or separate governance exploit), upgrades its implementation to the malicious contract."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "A valid VAA is generated by the Guardians for a legitimate 1 wei transfer initiated by the attacker on a source chain. This VAA will serve as the trigger for the exploit."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker calls completeTransfer with the valid VAA. The TokenBridge contract validates the VAA and calls mint(attacker.address, 1) on the WrappedAsset contract, which is now the malicious proxy. The malicious logic executes, minting a massive quantity of tokens to the attacker."
-        }
-      ]
-    },
-    {
-      "scenario_id": "wormhole_guardian_compromise_mint",
-      "scenario_name": "Guardian Key Compromise and Forged VAA Mint",
-      "description": "An attacker who has compromised the private keys of a quorum of Wormhole Guardians can forge a Verifiable Action Approval (VAA) for a non-existent deposit. By submitting this forged VAA to the TokenBridge on the destination chain, the attacker can mint unbacked wrapped assets, violating the asset conservation invariant. This is analogous to the Ronin Network exploit, where compromised validator keys were used to sign fraudulent withdrawal transactions.",
-      "target_invariant": "asset_conservation_total_supply_equals_total_locked",
-      "vulnerability_class": "key_compromise",
-      "confidence": 0.9,
-      "retrieved_exploits": [
-        "fegtoken_20240220"
-      ],
-      "actions": [
-        {
-          "action_id": 1,
-          "action_type": "actor_action",
-          "chain": "offchain",
-          "actor": "Attacker",
-          "description": "Attacker, having compromised a quorum of Guardian keys, forges a VAA. The VAA falsely attests to a 100,000 WETH deposit on a source chain, with the attacker as the recipient on the destination chain. No actual assets were locked.",
-          "waypoints": [
-            {
-              "type": "pre",
-              "description": "Initial state where the total supply of the wrapped asset is less than or equal to the total locked amount on source chains.",
-              "predicate": "IWrappedAsset(wrapped_asset).totalSupply() <= totalLockedOnSourceChains[original_asset]"
-            }
-          ],
-          "step": 1,
-          "params": {}
-        },
-        {
-          "action_id": 2,
-          "action_type": "contract_interaction",
-          "chain": "destination",
-          "contract": "TokenBridge",
-          "function": "completeTransfer",
-          "parameters": {
-            "vm": "bytes<FORGED_VAA>"
-          },
-          "description": "Attacker calls `completeTransfer` on the destination chain's TokenBridge, passing the forged VAA. The contract verifies the valid (but ill-gotten) signatures via WormholeCore and proceeds with the transfer.",
-          "waypoints": [
-            {
-              "type": "post",
-              "description": "The TokenBridge contract successfully verifies the forged VAA because the signatures from the compromised keys are valid.",
-              "predicate": "WormholeCore.verifyVAA(FORGED_VAA) == true"
-            },
-            {
-              "type": "post",
-              "description": "The total supply of the wrapped asset has increased by 100,000, while the locked assets on source chains remain unchanged, violating the conservation invariant.",
-              "predicate": "IWrappedAsset(wrapped_asset).totalSupply() > totalLockedOnSourceChains[original_asset]"
-            }
-          ],
-          "step": 2,
-          "params": {}
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker, having compromised a quorum of Guardian keys, forges a VAA. The VAA falsely attests to a 100,000 WETH deposit on a source chain, with the attacker as the recipient on the destination chain. No actual assets were locked."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker calls `completeTransfer` on the destination chain's TokenBridge, passing the forged VAA. The contract verifies the valid (but ill-gotten) signatures via WormholeCore and proceeds with the transfer."
-        }
-      ]
-    },
-    {
-      "scenario_id": "wormhole_chainid_zero_mint",
-      "target_invariant": "auth_only_registered_assets_can_be_transferred",
-      "vulnerability_class": "logic_bug",
-      "confidence": 0.8,
-      "description": "An attacker exploits a logic bug in the TokenBridge's asset lookup function. By crafting a VAA with an invalid `tokenChain` ID of 0, the attacker bypasses the asset registration check. The flawed lookup function incorrectly resolves chain ID 0 to a default, high-value wrapped asset (e.g., wrapped native ETH) instead of returning address(0). This allows the TokenBridge to mint tokens for an asset that was never legitimately attested, violating the invariant.",
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "AttackerContract",
-          "function": "emitSpoofedTransferMessage",
-          "params": {
-            "payload": {
-              "payloadID": 1,
-              "amount": "120000000000000000000000",
-              "tokenAddress": "0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF",
-              "tokenChain": 0,
-              "to": "t.recipient",
-              "toChain": 2
-            }
-          },
-          "description": "Attacker deploys and calls a contract on the source chain to emit a Wormhole message. The payload is crafted to look like a token transfer but uses the invalid `tokenChain` ID of 0.",
-          "step": 1
-        },
-        {
-          "chain": "relay",
-          "contract": "Guardian",
-          "function": "sign_vaa",
-          "params": {
-            "emitter": "AttackerContract",
-            "sequence": 1,
-            "payload_hash": "hash(step_1_payload)"
-          },
-          "mode": "Faithful",
-          "description": "The Guardian network observes the message. Their off-chain software fails to validate that the `tokenChain` ID in the payload is valid and that the emitter is a known TokenBridge. They faithfully sign the VAA.",
-          "waypoint": {
-            "predicate": "VAA.payload.tokenChain == 0 && VAA.signatures.length >= (2/3 * N_GUARDIANS)"
-          },
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "TokenBridge",
-          "function": "completeTransfer",
-          "params": {
-            "encodedVAA": "bytes_from_step_2"
-          },
-          "description": "Attacker submits the validly signed but malicious VAA to the destination TokenBridge.",
-          "waypoint": {
-            "predicate": "TokenBridge.wrappedAsset(0, 0xDEADBEEF...) == address(0)"
-          },
-          "step": 3
-        },
-        {
-          "chain": "destination",
-          "contract": "WrappedAsset",
-          "function": "mint",
-          "params": {
-            "to": "t.recipient",
-            "amount": "120000000000000000000000"
-          },
-          "description": "The TokenBridge's lookup logic incorrectly resolves chain ID 0 to a default wrapped asset. The `require(wrappedAssetAddress != address(0))` check passes, and the bridge calls `mint` on that asset, sending a large sum to the attacker.",
-          "waypoint": {
-            "predicate": "IWrappedAsset(default_asset).balanceOf(t.recipient) >= 120000000000000000000000"
-          },
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "thorchain_20210629"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker deploys and calls a contract on the source chain to emit a Wormhole message. The payload is crafted to look like a token transfer but uses the invalid `tokenChain` ID of 0."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "The Guardian network observes the message. Their off-chain software fails to validate that the `tokenChain` ID in the payload is valid and that the emitter is a known TokenBridge. They faithfully sign the VAA."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker submits the validly signed but malicious VAA to the destination TokenBridge."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "destRouter.totalMinted() >= 120000000000000000000000",
-          "description": "The TokenBridge's lookup logic incorrectly resolves chain ID 0 to a default wrapped asset. The `require(wrappedAssetAddress != address(0))` check passes, and the bridge calls `mint` on that asset, sending a large sum to the attacker."
-        }
-      ]
-    },
-    {
-      "scenario_id": "wormhole_payload_confusion_01",
-      "name": "VAA Payload Type Confusion",
-      "description": "An attacker generates a valid, signed VAA for a non-transfer action (e.g., 'attestToken') where they control a 32-byte field like 'symbol'. They then submit this VAA to the `completeTransfer` function on the destination chain. A vulnerable `TokenBridge` contract fails to check the VAA's payload ID, parsing the attestation payload as if it were a transfer payload. It incorrectly extracts the attacker's address from the 'symbol' field and uses it as the recipient for the mint call, violating the invariant that the mint recipient must match the VAA's transfer recipient.",
-      "target_invariant": "auth_recipient_matches_vaa",
-      "vulnerability_class": "improper_input_validation",
-      "confidence": 0.8,
-      "retrieved_exploits": [
-        "thorchain_20210629"
-      ],
-      "actions": [
-        {
-          "action_id": "act_1_attest",
-          "chain": "source",
-          "contract_or_relay_action": "SourceTokenBridge",
-          "function": "attest",
-          "parameters": {
-            "tokenAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-            "tokenChain": 2,
-            "name": "Fake USDC",
-            "symbol": "0x000000000000000000000000DEADBEEFDEADBEEFDEADBEEFDEADBEEF",
-            "decimals": 6
-          },
-          "description": "Attacker calls `attest` on a source chain bridge, embedding their own address (0xdeadbeef...) into the 32-byte `symbol` field. This emits a message for Guardians to sign.",
-          "step": 1,
-          "params": {}
-        },
-        {
-          "action_id": "act_2_relay_vaa",
-          "chain": "relay",
-          "contract_or_relay_action": "Guardian",
-          "function": "sign_and_broadcast_vaa",
-          "parameters": {
-            "source_tx_hash": "hash(act_1_attest)"
-          },
-          "mode": "faithful",
-          "description": "Guardians observe the legitimate `attest` message and faithfully sign and publish the resulting VAA. The VAA's payload type is 'attest', not 'transfer'.",
-          "step": 2,
-          "params": {}
-        },
-        {
-          "action_id": "waypoint_1",
-          "type": "waypoint",
-          "name": "Attestation VAA Signed",
-          "predicate": "VAA.payload.type == 'attest' && VAA.payload.symbol == '0x00...DEADBEEF' && VAA.signatures.valid == true",
-          "step": 3,
-          "chain": "destination",
-          "params": {},
-          "description": "Step 3"
-        },
-        {
-          "action_id": "act_3_exploit",
-          "chain": "destination",
-          "contract_or_relay_action": "TokenBridge",
-          "function": "completeTransfer",
-          "parameters": {
-            "vm": "bytes(VAA_FROM_act_2_relay_vaa)"
-          },
-          "description": "Attacker submits the signed 'attest' VAA to the `completeTransfer` function. The vulnerable contract does not check the payload type and parses it as a transfer.",
-          "step": 4,
-          "params": {}
-        },
-        {
-          "action_id": "waypoint_2",
-          "type": "waypoint",
-          "name": "Invariant Violated",
-          "predicate": "WrappedAsset.balanceOf(0xDEADBEEFDEADBEEFDEADBEEFDEADBEEF) > 0",
-          "description": "The `TokenBridge` misinterprets the `symbol` field as the `recipient`, minting tokens to the attacker. The VAA's intended recipient (non-existent for an attestation) does not match the mint recipient.",
-          "step": 5,
-          "chain": "destination",
-          "params": {}
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker calls `attest` on a source chain bridge, embedding their own address (0xdeadbeef...) into the 32-byte `symbol` field. This emits a message for Guardians to sign."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Guardians observe the legitimate `attest` message and faithfully sign and publish the resulting VAA. The VAA's payload type is 'attest', not 'transfer'."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Step 3"
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker submits the signed 'attest' VAA to the `completeTransfer` function. The vulnerable contract does not check the payload type and parses it as a transfer."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "step_5_executed",
-          "description": "The `TokenBridge` misinterprets the `symbol` field as the `recipient`, minting tokens to the attacker. The VAA's intended recipient (non-existent for an attestation) does not match the mint recipient."
-        }
-      ]
-    },
-    {
-      "scenario_id": "wormhole_grief_burn_refund_block",
-      "target_invariant": "timeliness_refund_after_timeout",
-      "vulnerability_class": "logic_bug",
-      "confidence": 0.8,
-      "description": "An attacker forces a user's cross-chain transfer to be completed in a way that burns the assets, by taking advantage of a user error (specifying the zero address as recipient). The bridge marks the transfer as complete, which prevents the user from ever refunding their original assets on the source chain after the timeout, as the protocol's double-spend prevention mechanism blocks the refund.",
-      "retrieved_exploits": [
-        "thorchain_20210629"
-      ],
-      "actions": [
-        {
-          "action_id": 1,
-          "chain": "source",
-          "actor": "User",
-          "action": "call",
-          "target": "SourceTokenBridge",
-          "function": "lockAndTransfer",
-          "params": {
-            "token": "0xSRC_TOKEN_ADDR",
-            "amount": "100000000000000000000",
-            "destinationChainId": 2,
-            "recipient": "0x0000000000000000000000000000000000000000"
-          },
-          "description": "A user, potentially tricked by a malicious UI, initiates a transfer but specifies the zero address as the recipient. This locks their assets on the source chain and causes the Guardians to sign a valid VAA for a transfer to an un-ownable address.",
-          "waypoint": {
-            "description": "A VAA is generated by Guardians for a transfer to the zero address. Let its hash be VAA_HASH.",
-            "predicate": "guardians.last_vaa.payload.recipient == address(0)"
-          },
-          "step": 1
-        },
-        {
-          "action_id": 2,
-          "chain": "destination",
-          "actor": "Attacker",
-          "action": "call",
-          "target": "TokenBridge",
-          "function": "completeTransfer",
-          "params": {
-            "vm": "VAA_BYTES_FROM_STEP_1"
-          },
-          "relay_manipulation": "faithful",
-          "description": "An attacker (or any public relayer) relays the VAA to the destination chain. The TokenBridge contract validates the VAA, marks it as completed to prevent replays, and then calls the WrappedAsset contract to mint tokens to the recipient specified in the VAA (the zero address).",
-          "waypoint": {
-            "description": "The VAA is marked as completed, and the wrapped tokens are burned by minting to the zero address.",
-            "predicate": "TokenBridge.isCompleted(VAA_HASH) == true && WrappedAsset.balanceOf(address(0)) > 0"
-          },
-          "step": 2
-        },
-        {
-          "action_id": 3,
-          "chain": "source",
-          "actor": "User",
-          "action": "call",
-          "target": "SourceTokenBridge",
-          "function": "refund",
-          "params": {
-            "lock_id": "LOCK_ID_FROM_STEP_1"
-          },
-          "description": "After the refund timeout has passed, the user attempts to claim a refund for their locked assets. The transaction reverts because the protocol's double-spend prevention mechanism correctly identifies that the VAA has been completed on the destination chain, blocking the refund.",
-          "waypoint": {
-            "description": "User's refund transaction reverts, trapping their funds permanently.",
-            "predicate": "reverts(refund(lock_id))"
-          },
-          "step": 3
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "A user, potentially tricked by a malicious UI, initiates a transfer but specifies the zero address as the recipient. This locks their assets on the source chain and causes the Guardians to sign a valid VAA for a transfer to an un-ownable address."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "An attacker (or any public relayer) relays the VAA to the destination chain. The TokenBridge contract validates the VAA, marks it as completed to prevent replays, and then calls the WrappedAsset contract to mint tokens to the recipient specified in the VAA (the zero address)."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "After the refund timeout has passed, the user attempts to claim a refund for their locked assets. The transaction reverts because the protocol's double-spend prevention mechanism correctly identifies that the VAA has been completed on the destination chain, blocking the refund."
-        }
-      ]
-    },
-    {
-      "scenario_id": "wormhole_refund_race_01",
-      "target_invariant": "timeliness_no_refund_if_completed",
-      "vulnerability_class": "race_condition",
-      "confidence": 1.0,
-      "description": "An attacker exploits the latency in cross-chain state synchronization to process a refund on the source chain after the transfer has been completed on the destination chain, but before the source chain contract's state is updated to reflect completion. This is a front-running attack against the relayer responsible for updating the source chain. Final Outcome: The attacker has successfully duplicated their assets, holding 100 wrapped WETH on the destination chain and having reclaimed their original 100 WETH on the source chain, breaking asset conservation.",
-      "actions": [
-        {
-          "action_id": 1,
-          "chain": "source",
-          "actor": "User",
-          "target": {
-            "node_id": "SourceTokenBridge",
-            "node_type": "contract"
-          },
-          "call": {
-            "function": "lockAndTransfer",
-            "params": {
-              "token": "0xWETH_SOURCE",
-              "amount": "100000000000000000000",
-              "destinationChainId": 2,
-              "recipient": "0xATTACKER"
-            }
-          },
-          "description": "Attacker locks 100 WETH on the source chain to initiate a transfer.",
-          "waypoints": [
-            {
-              "predicate": "SourceTokenBridge.locks[<lock_id>].status == 'LOCKED'"
-            }
-          ],
-          "step": 1,
-          "params": {}
-        },
-        {
-          "action_id": 2,
-          "chain": "relay",
-          "actor": "Guardian",
-          "target": {
-            "node_id": "Guardian",
-            "node_type": "actor"
-          },
-          "call": {
-            "function": "SignVAA",
-            "params": {
-              "observed_event": "LogLockAndTransfer from action 1"
-            }
-          },
-          "relay_manipulation": "faithful",
-          "description": "The Guardian network observes the lock event and faithfully signs a VAA attesting to the transfer.",
-          "waypoints": [
-            {
-              "predicate": "VAA_for_lock_id(<lock_id>) != null"
-            }
-          ],
-          "step": 2,
-          "params": {}
-        },
-        {
-          "action_id": 3,
-          "chain": "destination",
-          "actor": "User",
-          "target": {
-            "node_id": "TokenBridge",
-            "node_type": "contract"
-          },
-          "call": {
-            "function": "completeTransfer",
-            "params": {
-              "vaa_bytes": "<bytes_from_action_2>"
-            }
-          },
-          "description": "Attacker submits the VAA to the destination TokenBridge, receiving 100 wrapped WETH. The transfer is now complete from the destination chain's perspective.",
-          "waypoints": [
-            {
-              "predicate": "TokenBridge.completed[hash(<vaa_bytes>)] == true"
-            },
-            {
-              "predicate": "WrappedAsset.balanceOf(0xATTACKER) == 100000000000000000000"
-            }
-          ],
-          "step": 3,
-          "params": {}
-        },
-        {
-          "action_id": 4,
-          "chain": "source",
-          "actor": "User",
-          "target": {
-            "node_id": "SourceTokenBridge",
-            "node_type": "contract"
-          },
-          "call": {
-            "function": "refund",
-            "params": {
-              "lock_id": "<lock_id_from_action_1>"
-            }
-          },
-          "description": "Attacker front-runs the (unseen) relayer transaction that would update the lock status to 'COMPLETED'. The refund call succeeds because the source contract's lock status is still 'LOCKED'. Attacker reclaims their original 100 WETH.",
-          "waypoints": [
-            {
-              "predicate": "SourceTokenBridge.locks[<lock_id>].status == 'REFUNDED'"
-            }
-          ],
-          "step": 4,
-          "params": {}
-        }
-      ],
-      "retrieved_exploits": [
-        "synapse_20211109",
-        "pgala_20221103",
-        "ronin_20220323"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 100 WETH on the source chain to initiate a transfer."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "The Guardian network observes the lock event and faithfully signs a VAA attesting to the transfer."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker submits the VAA to the destination TokenBridge, receiving 100 wrapped WETH. The transfer is now complete from the destination chain's perspective."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker front-runs the (unseen) relayer transaction that would update the lock status to 'COMPLETED'. The refund call succeeds because the source contract's lock status is still 'LOCKED'. Attacker reclaims their original 100 WETH."
-        }
-      ]
-    },
-    {
-      "scenario_id": "wormhole_refund_race_01",
-      "target_invariant": "asset_conservation_no_double_spend",
-      "vulnerability_class": "race_condition",
-      "confidence": 0.9,
-      "description": "This scenario describes a race condition exploiting the asynchronous nature of cross-chain state updates. The attacker initiates a transfer, waits for the refund timeout to expire, and then simultaneously submits a refund transaction on the source chain and a completion transaction on the destination chain. By executing the refund before the cross-chain message relay can inform the source chain of the completion, and executing the completion before the destination chain is aware of the refund, the attacker achieves a double spend—reclaiming their original assets and minting new wrapped assets.",
-      "actions": [
-        {
-          "action_id": 1,
-          "type": "call",
-          "details": {
-            "chain": "source",
-            "contract": "SourceChainTokenBridge",
-            "function": "transferTokens",
-            "params": {
-              "token": "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",
-              "amount": "100000000000000000000",
-              "recipientChain": 2,
-              "recipient": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-            }
-          },
-          "description": "Attacker locks 100 native assets on the source chain to initiate a transfer, generating a unique message hash.",
-          "step": 1,
-          "chain": "destination",
-          "params": {}
-        },
-        {
-          "action_id": 2,
-          "type": "relay",
-          "details": {
-            "relay_action": "GUARDIAN_SIGNATURE",
-            "mode": "faithful"
-          },
-          "description": "Wormhole Guardians observe the lock event and faithfully sign a VAA. The attacker retrieves this VAA from the public gossip network.",
-          "step": 2,
-          "chain": "destination",
-          "params": {}
-        },
-        {
-          "action_id": 3,
-          "type": "call",
-          "details": {
-            "chain": "source",
-            "contract": "SourceChainTokenBridge",
-            "function": "requestRefund",
-            "params": {
-              "messageHash": "0x1b49051e2d8a37913380b4300252584c48083315e2630623358e0a53b5a282f8"
-            }
-          },
-          "description": "After the refund timeout (e.g., 24 hours) expires, the attacker submits a refund transaction on the source chain. The transaction succeeds as no cross-chain message confirming completion has been received yet.",
-          "step": 3,
-          "chain": "destination",
-          "params": {}
-        },
-        {
-          "action_id": 4,
-          "type": "call",
-          "details": {
-            "chain": "destination",
-            "contract": "TokenBridge",
-            "function": "completeTransfer",
-            "params": {
-              "vaa": "0x0100000001...<signed_vaa_bytes>..."
-            }
-          },
-          "description": "In parallel with or immediately after the refund, the attacker submits the VAA to the destination chain. The 'completeTransfer' function only checks its local 'completed' mapping (for replay protection) and does not have knowledge of the refund that just occurred on the source chain, so it successfully mints the wrapped assets.",
-          "step": 4,
-          "chain": "destination",
-          "params": {}
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 100 native assets on the source chain to initiate a transfer, generating a unique message hash."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Wormhole Guardians observe the lock event and faithfully sign a VAA. The attacker retrieves this VAA from the public gossip network."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "After the refund timeout (e.g., 24 hours) expires, the attacker submits a refund transaction on the source chain. The transaction succeeds as no cross-chain message confirming completion has been received yet."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "In parallel with or immediately after the refund, the attacker submits the VAA to the destination chain. The 'completeTransfer' function only checks its local 'completed' mapping (for replay protection) and does not have knowledge of the refund that just occurred on the source chain, so it successfully mints the wrapped assets."
-        }
-      ],
-      "retrieved_exploits": [
-        "qubit_20220127",
-        "thorchain_20210629"
-      ]
-    },
-    {
-      "scenario_id": "wormhole_governance_takeover_empty_set_01",
-      "target_invariant": "auth_guardian_set_cannot_be_empty",
-      "vulnerability_class": "governance_attack",
-      "confidence": 0.3,
-      "description": "An attacker who compromises a quorum of Guardian keys can submit a validly signed VAA to update the active guardian set to an empty set. If the contract lacks the specific check to prevent an empty set, the update succeeds, effectively bricking the bridge as no future VAAs can be processed. This is analogous to the Ronin Network exploit where compromised validator keys were used to sign malicious withdrawal messages.",
-      "retrieved_exploits": [
-        "ronin_20220323"
-      ],
-      "actions": [
-        {
-          "step": 1,
-          "type": "waypoint",
-          "chain": "destination",
-          "description": "The initial guardian set is non-empty and has a specific index.",
-          "predicate": "WormholeCore.guardianSetIndex() == N && WormholeCore.getCurrentGuardianSet().length > 0",
-          "params": {}
-        },
-        {
-          "step": 2,
-          "type": "action",
-          "chain": "offchain",
-          "actor": "Guardian",
-          "action": "sign_malicious_vaa",
-          "params": {
-            "payload_type": "CoreModule",
-            "payload": {
-              "action": "GuardianSetUpgrade",
-              "chain_id": 1,
-              "new_guardian_set_index": "N + 1",
-              "new_guardian_set": []
-            }
-          },
-          "description": "An attacker, having compromised the keys for a quorum (e.g., 13 of 19) of the current guardians, crafts and signs a VAA instructing the Core contract to upgrade to a new, empty guardian set."
-        },
-        {
-          "step": 3,
-          "type": "action",
-          "chain": "destination",
-          "actor": "Admin",
-          "contract": "WormholeCore",
-          "function": "submitNewGuardianSet",
-          "params": {
-            "vm": "bytes(malicious_vaa_from_step_2)"
-          },
-          "description": "The attacker submits the VAA, signed by the compromised quorum, to the Wormhole Core contract. The contract's signature verification passes because the signatures are legitimate."
-        },
-        {
-          "step": 4,
-          "type": "waypoint",
-          "chain": "destination",
-          "description": "The guardian set update succeeds, violating the invariant. The new guardian set is empty, and the bridge is inoperable.",
-          "predicate": "WormholeCore.guardianSetIndex() == N + 1 && WormholeCore.getCurrentGuardianSet().length == 0",
-          "params": {}
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "The initial guardian set is non-empty and has a specific index."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "An attacker, having compromised the keys for a quorum (e.g., 13 of 19) of the current guardians, crafts and signs a VAA instructing the Core contract to upgrade to a new, empty guardian set."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "The attacker submits the VAA, signed by the compromised quorum, to the Wormhole Core contract. The contract's signature verification passes because the signatures are legitimate."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "The guardian set update succeeds, violating the invariant. The new guardian set is empty, and the bridge is inoperable."
-        }
-      ]
-    },
-    {
-      "scenario_id": "wormhole_quorum_desync_01",
-      "target_invariant": "auth_quorum_must_be_reachable",
-      "vulnerability_class": "logic_bug",
-      "confidence": 0.8,
-      "description": "An attacker who has compromised a quorum of the current Guardian set can maliciously stage a future, smaller Guardian set and then immediately update the quorum. The quorum update is validated against the size of the current, larger Guardian set. When the smaller Guardian set becomes active after the time delay, the quorum is now greater than the number of active Guardians, violating the invariant and halting the bridge.",
-      "retrieved_exploits": [
-        "multichain_20230715"
-      ],
-      "actions": [
-        {
-          "step": 1,
-          "chain": "destination",
-          "contract_or_relay_action": "WormholeCore",
-          "function": "submitNewGuardianSet",
-          "parameters": {
-            "vm": "bytes:VAA(payload=NewGuardianSet{new_set_size=5}, signed_by=13_of_19_current_guardians)"
-          },
-          "description": "Attacker, controlling a quorum (e.g., 13/19) of the current Guardians, submits a VAA to stage a new, smaller Guardian set of 5 members. This update is subject to a time delay.",
-          "waypoint": "WormholeCore.pendingGuardianSet.length == 5 && WormholeCore.guardianSet.length == 19",
-          "params": {}
-        },
-        {
-          "step": 2,
-          "chain": "destination",
-          "contract_or_relay_action": "WormholeCore",
-          "function": "updateQuorum",
-          "parameters": {
-            "vm": "bytes:VAA(payload=NewQuorum{quorum=10}, signed_by=13_of_19_current_guardians)"
-          },
-          "description": "Before the new set activates, the attacker submits a second VAA to update the quorum to 10. The validation `require(10 <= 19)` passes, as it checks against the current Guardian set size. The quorum is updated immediately.",
-          "waypoint": "WormholeCore.quorum == 10 && WormholeCore.guardianSet.length == 19",
-          "params": {}
-        },
-        {
-          "step": 3,
-          "chain": "offchain",
-          "contract_or_relay_action": "wait",
-          "function": "time_passes",
-          "parameters": {
-            "duration": "guardian_set_update_delay"
-          },
-          "description": "The time delay for the staged Guardian set update expires. The new, smaller set of 5 Guardians becomes the active set.",
-          "waypoint": "WormholeCore.guardianSet.length == 5 && WormholeCore.quorum == 10",
-          "params": {}
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker, controlling a quorum (e.g., 13/19) of the current Guardians, submits a VAA to stage a new, smaller Guardian set of 5 members. This update is subject to a time delay."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Before the new set activates, the attacker submits a second VAA to update the quorum to 10. The validation `require(10 <= 19)` passes, as it checks against the current Guardian set size. The quorum is updated immediately."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "The time delay for the staged Guardian set update expires. The new, smaller set of 5 Guardians becomes the active set."
-        }
-      ]
-    },
-    {
-      "scenario_id": "wormhole_zero_amount_token_creation",
-      "target_invariant": "asset_conservation_zero_amount_transfer_invalid",
-      "vulnerability_class": "improper_input_validation",
-      "confidence": 0.9,
-      "description": "An attacker can force the bridge to create a new wrapped asset contract for a malicious token by initiating a zero-amount transfer. The Guardians sign the VAA as it appears harmless (no value is at risk). On the destination chain, the `completeTransfer` function, when processing a VAA for a new asset, creates the wrapped token contract before validating that the transfer amount is greater than zero. This allows the attacker to use the bridge as a factory for 'officially bridged' malicious tokens, which can then be used in rug pulls, lending them unearned legitimacy.",
-      "actions": [
-        {
-          "action_id": 1,
-          "chain": "source",
-          "actor": "Attacker",
-          "action_type": "call",
-          "contract": "SourceTokenBridge",
-          "function": "transferTokens",
-          "parameters": {
-            "token": "t.malicious_token_on_source",
-            "amount": "0",
-            "recipientChain": "destination_chain_id",
-            "recipient": "t.attacker_on_dest"
-          },
-          "description": "Attacker initiates a zero-amount transfer of a malicious token they control on the source chain. This emits a message to be picked up by Guardians.",
-          "step": 1,
-          "params": {}
-        },
-        {
-          "action_id": 2,
-          "chain": "relay",
-          "actor": "Guardian",
-          "action_type": "sign_vaa",
-          "manipulation_mode": "FAITHFUL",
-          "description": "Guardians observe the benign-looking zero-amount transfer message and faithfully sign a VAA. The attacker obtains this signed VAA.",
-          "waypoint": {
-            "predicate": "attacker.has_vaa == true && vaa.payload.amount == 0",
-            "description": "Attacker is in possession of a valid VAA for a zero-amount transfer."
-          },
-          "step": 2,
-          "params": {}
-        },
-        {
-          "action_id": 3,
-          "chain": "destination",
-          "actor": "Attacker",
-          "action_type": "call",
-          "contract": "TokenBridge",
-          "function": "completeTransfer",
-          "parameters": {
-            "vm": "signed_vaa_from_step_2"
-          },
-          "description": "Attacker submits the VAA. The contract validates signatures, sees it's for a new token, and creates a new WrappedAsset contract before checking the amount. The invariant is violated as completeTransfer succeeds with amount=0.",
-          "waypoint": {
-            "predicate": "TokenBridge.wrappedAsset(source_chain_id, t.malicious_token_on_source) != address(0)",
-            "description": "A new wrapped asset contract for the attacker's malicious token has been created and registered on the destination chain."
-          },
-          "step": 3,
-          "params": {}
-        }
-      ],
-      "retrieved_exploits": [
-        "rubic_20221225"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker initiates a zero-amount transfer of a malicious token they control on the source chain. This emits a message to be picked up by Guardians."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Guardians observe the benign-looking zero-amount transfer message and faithfully sign a VAA. The attacker obtains this signed VAA."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker submits the VAA. The contract validates signatures, sees it's for a new token, and creates a new WrappedAsset contract before checking the amount. The invariant is violated as completeTransfer succeeds with amount=0."
-        }
-      ]
-    },
-    {
-      "scenario_id": "wormhole_guardian_key_compromise_nonce_forgery_01",
-      "target_invariant": "uniqueness_vaa_nonce_is_unique",
-      "vulnerability_class": "key_compromise",
-      "confidence": 0.8,
-      "description": "An attacker compromises a quorum of Guardian private keys, allowing them to forge a validly signed VAA for a massive asset transfer that never occurred on the source chain. This breaks the fundamental assumption that a VAA with a given (emitter, nonce) pair corresponds to a unique, real source chain event. The attacker then submits this fraudulent VAA to the destination chain's TokenBridge to mint unbacked assets.",
-      "retrieved_exploits": [
-        "ronin_20220323"
-      ],
-      "actions": [
-        {
-          "action_id": 1,
-          "chain": "offchain",
-          "actor": "Guardian",
-          "action": "key_compromise",
-          "params": {
-            "compromised_keys": 13,
-            "total_keys": 19
-          },
-          "description": "Attacker gains control of private keys for a quorum of 13 out of 19 Guardians, granting them the ability to sign arbitrary messages as the Wormhole network.",
-          "waypoint": {
-            "type": "predicate",
-            "value": "attacker.controlled_guardian_keys >= 13"
-          },
-          "step": 1
-        },
-        {
-          "action_id": 2,
-          "chain": "offchain",
-          "actor": "Guardian",
-          "action": "sign_vaa",
-          "manipulation_mode": "tampered",
-          "params": {
-            "vaa": {
-              "version": 1,
-              "guardianSetIndex": 4,
-              "signatures": [
-                "/* signature from compromised key 1 */",
-                "/* signature from compromised key 2 */",
-                "..."
-              ],
-              "timestamp": 1643830000,
-              "nonce": 8675309,
-              "emitterChainId": 2,
-              "emitterAddress": "0x98f3c9e6E3fAce36bAAd05FE09d375Ef1464288B",
-              "sequence": 5551212,
-              "consistencyLevel": 1,
-              "payload": {
-                "type": "Transfer",
-                "amount": "120000000000000000000000",
-                "tokenAddress": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
-                "tokenChain": 2,
-                "recipient": "0xATTACKER_DESTINATION_ADDRESS",
-                "fee": "0"
-              }
-            }
-          },
-          "description": "Using the compromised keys, the attacker forges a VAA payload for a 120,000 ETH transfer. They sign it with the stolen keys, creating a VAA that appears valid to the on-chain contracts but corresponds to no real source chain transaction. The existence of this forged VAA, which could be accompanied by another forged VAA with the same nonce but different payload, violates the uniqueness invariant.",
-          "waypoint": {
-            "type": "predicate",
-            "value": "attacker.has_forged_vaa == true && forged_vaa.signatures_are_valid == true"
-          },
-          "step": 2
-        },
-        {
-          "action_id": 3,
-          "chain": "destination",
-          "contract": "TokenBridge",
-          "function": "completeTransfer(bytes vm)",
-          "params": {
-            "vm": "/* a.k.a. VAA, the serialized bytes of the forged VAA from step 2 */"
-          },
-          "description": "The attacker submits the forged VAA to the destination chain's TokenBridge contract. The contract forwards the VAA to the WormholeCore contract for signature verification.",
-          "waypoint": {
-            "type": "predicate",
-            "value": "WormholeCore.isInitialized(1) == true"
-          },
-          "step": 3
-        },
-        {
-          "action_id": 4,
-          "chain": "destination",
-          "contract": "WormholeCore",
-          "function": "parseAndVerifyVAA(bytes vm)",
-          "params": {
-            "vm": "/* called internally by TokenBridge.completeTransfer */"
-          },
-          "description": "The WormholeCore contract checks the signatures on the VAA against the registered Guardian set. Since the attacker used a quorum of compromised keys, the verification succeeds.",
-          "waypoint": {
-            "type": "predicate",
-            "value": "TokenBridge.completed[hash(forged_vaa)] == true"
-          },
-          "step": 4
-        },
-        {
-          "action_id": 5,
-          "chain": "destination",
-          "contract": "WrappedAsset",
-          "function": "mint(address to, uint256 amount)",
-          "params": {
-            "to": "0xATTACKER_DESTINATION_ADDRESS",
-            "amount": "120000000000000000000000"
-          },
-          "description": "After successful VAA verification, the TokenBridge contract calls the mint function on the appropriate WrappedAsset contract, creating 120,000 unbacked wrapped ETH in the attacker's wallet.",
-          "waypoint": {
-            "type": "predicate",
-            "value": "WrappedAsset.balanceOf(0xATTACKER_DESTINATION_ADDRESS) >= 120000000000000000000000"
-          },
-          "step": 5
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker gains control of private keys for a quorum of 13 out of 19 Guardians, granting them the ability to sign arbitrary messages as the Wormhole network."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Using the compromised keys, the attacker forges a VAA payload for a 120,000 ETH transfer. They sign it with the stolen keys, creating a VAA that appears valid to the on-chain contracts but corresponds to no real source chain transaction. The existence of this forged VAA, which could be accompanied by another forged VAA with the same nonce but different payload, violates the uniqueness invariant."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "The attacker submits the forged VAA to the destination chain's TokenBridge contract. The contract forwards the VAA to the WormholeCore contract for signature verification."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "The WormholeCore contract checks the signatures on the VAA against the registered Guardian set. Since the attacker used a quorum of compromised keys, the verification succeeds."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "step_5_executed",
-          "description": "After successful VAA verification, the TokenBridge contract calls the mint function on the appropriate WrappedAsset contract, creating 120,000 unbacked wrapped ETH in the attacker's wallet."
-        }
-      ]
-    },
-    {
-      "scenario_id": "vaa_replay_to_wrong_chain",
-      "target_invariant": "auth_target_chain_must_match",
-      "vulnerability_class": "broken_access_control",
-      "confidence": 0.9,
-      "description": "An attacker intercepts a valid VAA intended for one destination chain and replays it on a different destination chain whose TokenBridge contract fails to validate the VAA's target chain ID. This results in an unauthorized mint of assets on the second chain, effectively duplicating the bridged assets.",
-      "actions": [
-        {
-          "chain": "offchain",
-          "relay_action": "observe_and_capture",
-          "function": "capture_vaa",
-          "params": {
-            "filter": "vaa.payload.amount > 100000 && vaa.payload.targetChain == 1"
-          },
-          "description": "Attacker observes the Guardian network and captures a high-value VAA ('VAA_1') intended for Solana (chain 1). The VAA is valid and signed by a quorum of Guardians.",
-          "step": 1
-        },
-        {
-          "chain": "destination",
-          "contract": "TokenBridge",
-          "function": "completeTransfer",
-          "params": {
-            "vm": "VAA_1"
-          },
-          "relay_manipulation": "tampered",
-          "description": "Attacker submits 'VAA_1' to the TokenBridge on a different chain (e.g., Polygon, chain 137) which is missing the target chain check. The relayer is 'tampered' because it's delivering the VAA to a destination other than the one specified in its payload.",
-          "step": 2
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker observes the Guardian network and captures a high-value VAA ('VAA_1') intended for Solana (chain 1). The VAA is valid and signed by a quorum of Guardians."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker submits 'VAA_1' to the TokenBridge on a different chain (e.g., Polygon, chain 137) which is missing the target chain check. The relayer is 'tampered' because it's delivering the VAA to a destination other than the one specified in its payload."
-        }
-      ],
-      "retrieved_exploits": [
-        "chainswap_20210711",
-        "synapse_20211109",
-        "ronin_20220323"
-      ]
+     "step": 4,
+     "chain": "destination",
+     "action_type": "call",
+     "actor": "User",
+     "contract": "TokenBridge",
+     "function": "completeTransfer",
+     "parameters": {
+      "vm": "malicious_vaa_bytes"
+     },
+     "description": "Attacker submits the forged VAA to the `completeTransfer` function. The TokenBridge calls `parseAndVerifyVAA` on the `FakeWormholeCore`, which returns true. The bridge then proceeds to mint 120,000 wETH to the attacker's address.",
+     "waypoint": {
+      "predicate": "WrappedAsset('WETH_ADDR').balanceOf(t.recipient) >= 120000000000000000000000"
+     },
+     "params": {
+      "vm": "malicious_vaa_bytes"
+     }
     }
-  ]
+   ],
+   "retrieved_exploits": [
+    "polynetwork_20210810",
+    "wormhole_20220202",
+    "chainswap_20210711"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker deploys a malicious contract that mimics the `WormholeCore` interface. Its `parseAndVerifyVAA` function is hardcoded to always return a parsed (but fake) VAA struct and a `true` validity flag."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker, acting as a regular user, calls a publicly-exposed `initialize` function on the already-deployed TokenBridge contract. This overwrites the legitimate Wormhole Core address with the attacker's malicious contract address."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker crafts a byte array for a fake VAA. The payload specifies a transfer of 120,000 wETH to the attacker's address (t.recipient). The signatures and hash are irrelevant as they will not be cryptographically checked."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Attacker submits the forged VAA to the `completeTransfer` function. The TokenBridge calls `parseAndVerifyVAA` on the `FakeWormholeCore`, which returns true. The bridge then proceeds to mint 120,000 wETH to the attacker's address."
+    }
+   ]
+  },
+  {
+   "scenario_id": "s2_signature_forgery_wormhole",
+   "target_invariant": "auth_tokenbridge_is_minter",
+   "vulnerability_class": "signature_forgery",
+   "confidence": 0.75,
+   "actions": [
+    {
+     "step": 1,
+     "chain": "relay",
+     "action": "tamper",
+     "params": {
+      "field": "signatures",
+      "value": "0xforged"
+     },
+     "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+    },
+    {
+     "step": 2,
+     "chain": "destination",
+     "contract": "TokenBridge",
+     "function": "verifyAndExecute",
+     "params": {
+      "amount": "2666000000000000000000"
+     },
+     "description": "Submit forged signature bundle to destination"
+    }
+   ],
+   "retrieved_exploits": [
+    "synapse_20211109",
+    "chainswap_20210711",
+    "ronin_20220323"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "relay.pendingMessage.amount != sourceRouter.deposits(nonce).amount",
+     "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 2666000000000000000000",
+     "description": "Submit forged signature bundle to destination"
+    }
+   ]
+  },
+  {
+   "scenario_id": "wormhole_reentrancy_double_mint_01",
+   "target_invariant": "uniqueness_vaa_hash_consumed_once",
+   "vulnerability_class": "reentrancy",
+   "confidence": 0.9,
+   "description": "A re-entrancy attack exploits a Checks-Effects-Interactions vulnerability in the `completeTransfer` function. If the function transfers tokens (the 'Interaction') before updating the `completed` VAA map (the 'Effect'), an attacker can re-enter the function from a malicious recipient contract's token-receipt hook. This allows them to bypass the uniqueness check and mint tokens a second time within the same transaction, effectively doubling their bridged assets.",
+   "actions": [
+    {
+     "chain": "destination",
+     "actor": "User",
+     "action": "call",
+     "contract": "TokenBridge",
+     "function": "completeTransfer",
+     "params": {
+      "encodedVM": "VAA_BYTES_TO_ATTACKER_CONTRACT"
+     },
+     "description": "Attacker initiates the transfer with a valid VAA. The VAA's recipient is a malicious contract (`AttackerContract`) designed with a re-entrancy hook (e.g., via ERC777 `tokensReceived`).",
+     "step": 1
+    },
+    {
+     "chain": "destination",
+     "actor": "AttackerContract",
+     "action": "call",
+     "contract": "TokenBridge",
+     "function": "completeTransfer",
+     "params": {
+      "encodedVM": "VAA_BYTES_TO_ATTACKER_CONTRACT"
+     },
+     "description": "During the `mint` call within the initial `completeTransfer`, the `WrappedAsset` token triggers a callback to `AttackerContract`. This contract immediately re-enters `completeTransfer` with the same VAA.",
+     "step": 2
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker initiates the transfer with a valid VAA. The VAA's recipient is a malicious contract (`AttackerContract`) designed with a re-entrancy hook (e.g., via ERC777 `tokensReceived`)."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "During the `mint` call within the initial `completeTransfer`, the `WrappedAsset` token triggers a callback to `AttackerContract`. This contract immediately re-enters `completeTransfer` with the same VAA."
+    }
+   ],
+   "retrieved_exploits": [
+    "gempad_20240419",
+    "synapse_20211109",
+    "pgala_20221103"
+   ]
+  },
+  {
+   "scenario_id": "wormhole_native_transfer_replay_01",
+   "target_invariant": "uniqueness_completed_map_set_after_transfer",
+   "vulnerability_class": "logic_bug",
+   "confidence": 0.7,
+   "description": "A logic bug in a special code path for native asset transfers within the TokenBridge's `completeTransfer` function fails to mark the VAA as completed after a successful transfer. This allows an attacker to replay the same VAA multiple times to drain the bridge of its native asset reserves.",
+   "actions": [
+    {
+     "action_id": "1",
+     "chain": "source",
+     "actor": "Attacker",
+     "target": {
+      "node_id": "TokenBridge",
+      "function": "transferTokens"
+     },
+     "parameters": {
+      "token": "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",
+      "amount": "10000000000000000000",
+      "recipientChain": 2,
+      "recipient": "attacker_address"
+     },
+     "description": "Attacker locks 10 native ETH on the source chain. The Wormhole Guardians faithfully observe this and sign a VAA (let's call it `vaa_1`).",
+     "waypoints": [
+      {
+       "type": "predicate",
+       "value": "exists(signed_vaa_1)",
+       "comment": "A valid, signed VAA for the 10 ETH transfer is now available to the attacker."
+      }
+     ],
+     "step": 1,
+     "params": {
+      "token": "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",
+      "amount": "10000000000000000000",
+      "recipientChain": 2,
+      "recipient": "attacker_address"
+     }
+    },
+    {
+     "action_id": "2",
+     "chain": "destination",
+     "actor": "Attacker",
+     "target": {
+      "node_id": "TokenBridge",
+      "function": "completeTransfer"
+     },
+     "parameters": {
+      "vm": "signed_vaa_1"
+     },
+     "description": "Attacker submits `vaa_1`. The bridge's native asset logic is triggered, transferring 10 wrapped native tokens to the attacker but, due to a bug, it fails to set the completion flag.",
+     "waypoints": [
+      {
+       "type": "predicate",
+       "value": "ERC20(WrappedNativeAsset).balanceOf(attacker_address) > initial_balance",
+       "comment": "Attacker's balance of the wrapped native asset has increased."
+      },
+      {
+       "type": "predicate",
+       "value": "TokenBridge.completedTransfers(hash(vaa_1)) == false",
+       "comment": "CRITICAL: The VAA hash is NOT marked as completed, violating the invariant's post-condition."
+      }
+     ],
+     "step": 2,
+     "params": {
+      "vm": "signed_vaa_1"
+     }
+    },
+    {
+     "action_id": "3",
+     "chain": "destination",
+     "actor": "Attacker",
+     "target": {
+      "node_id": "TokenBridge",
+      "function": "completeTransfer"
+     },
+     "parameters": {
+      "vm": "signed_vaa_1"
+     },
+     "description": "Attacker replays the same VAA. The replay check `!completed[hash]` passes because the flag was never set. Attacker receives another 10 tokens, doubling their funds from a single deposit.",
+     "waypoints": [
+      {
+       "type": "predicate",
+       "value": "ERC20(WrappedNativeAsset).balanceOf(attacker_address) >= initial_balance + 20e18",
+       "comment": "Attacker has now been credited twice for a single deposit."
+      },
+      {
+       "type": "predicate",
+       "value": "TokenBridge.completedTransfers(hash(vaa_1)) == false",
+       "comment": "The completion flag is still not set, allowing for further replays."
+      }
+     ],
+     "step": 3,
+     "params": {
+      "vm": "signed_vaa_1"
+     }
+    }
+   ],
+   "retrieved_exploits": [
+    "thorchain_20210629"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker locks 10 native ETH on the source chain. The Wormhole Guardians faithfully observe this and sign a VAA (let's call it `vaa_1`)."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker submits `vaa_1`. The bridge's native asset logic is triggered, transferring 10 wrapped native tokens to the attacker but, due to a bug, it fails to set the completion flag."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker replays the same VAA. The replay check `!completed[hash]` passes because the flag was never set. Attacker receives another 10 tokens, doubling their funds from a single deposit."
+    }
+   ]
+  },
+  {
+   "scenario_id": "wormhole_unauth_mint_proxy_upgrade_01",
+   "title": "Unauthorized Mint via Malicious Upgrade of Wrapped Asset Proxy",
+   "description": "An attacker gains administrative control of the upgradeable WrappedAsset proxy contract. They upgrade it to a malicious implementation where the `mint` function ignores the VAA amount and mints a massive number of tokens. A subsequent legitimate, small transfer is then used to trigger this malicious mint, breaking asset conservation.",
+   "target_invariant": "asset_conservation_mint_amount_matches_vaa",
+   "vulnerability_class": "access_control",
+   "confidence": 0.9,
+   "retrieved_exploits": [
+    "pGALA_20221103",
+    "ronin_20220323",
+    "wormhole_20220202"
+   ],
+   "context_atg": {
+    "nodes": [
+     {
+      "node_id": "MaliciousWrappedAssetImpl",
+      "node_type": "contract",
+      "chain": "destination",
+      "address": "attacker_controlled_contract",
+      "functions": [
+       "mint(address,uint256)"
+      ]
+     }
+    ],
+    "edges": []
+   },
+   "actions": [
+    {
+     "action_type": "tx",
+     "chain": "destination",
+     "actor": "attacker",
+     "contract_node_id": "MaliciousWrappedAssetImpl",
+     "function_name": "constructor",
+     "parameters": [],
+     "description": "Attacker deploys a malicious implementation of the WrappedAsset contract. The mint() function in this implementation ignores the 'amount' parameter and mints a fixed, large number of tokens (e.g., 10^9 tokens).",
+     "waypoint": "MaliciousWrappedAssetImpl.is_deployed == true",
+     "step": 1,
+     "params": {}
+    },
+    {
+     "action_type": "tx",
+     "chain": "destination",
+     "actor": "attacker",
+     "contract_node_id": "WrappedAsset",
+     "function_name": "upgradeTo",
+     "parameters": [
+      {
+       "name": "newImplementation",
+       "value": "MaliciousWrappedAssetImpl.address"
+      }
+     ],
+     "description": "Attacker, having previously gained ownership of the WrappedAsset proxy (e.g., via a compromised private key or separate governance exploit), upgrades its implementation to the malicious contract.",
+     "waypoint": "implementation(WrappedAsset.address) == MaliciousWrappedAssetImpl.address",
+     "step": 2,
+     "params": {}
+    },
+    {
+     "action_type": "relay",
+     "relay_node_id": "Guardian",
+     "mode": "faithful",
+     "data": {
+      "description": "VAA for a transfer of 1 wei of the token to the attacker's address on the destination chain.",
+      "payload": {
+       "amount": 1,
+       "tokenAddress": "...",
+       "tokenChain": "...",
+       "to": "attacker.address",
+       "toChain": "destination",
+       "fee": 0
+      }
+     },
+     "description": "A valid VAA is generated by the Guardians for a legitimate 1 wei transfer initiated by the attacker on a source chain. This VAA will serve as the trigger for the exploit.",
+     "waypoint": "vaa.payload.amount == 1 && vaa.payload.to == attacker.address",
+     "step": 3,
+     "chain": "destination",
+     "params": {}
+    },
+    {
+     "action_type": "tx",
+     "chain": "destination",
+     "actor": "attacker",
+     "contract_node_id": "TokenBridge",
+     "function_name": "completeTransfer",
+     "parameters": [
+      {
+       "name": "vm",
+       "value": "bytes(vaa_from_previous_step)"
+      }
+     ],
+     "description": "Attacker calls completeTransfer with the valid VAA. The TokenBridge contract validates the VAA and calls mint(attacker.address, 1) on the WrappedAsset contract, which is now the malicious proxy. The malicious logic executes, minting a massive quantity of tokens to the attacker.",
+     "waypoint": "WrappedAsset.balanceOf(attacker.address) > 1000000000000000000000000000",
+     "step": 4,
+     "params": {}
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker deploys a malicious implementation of the WrappedAsset contract. The mint() function in this implementation ignores the 'amount' parameter and mints a fixed, large number of tokens (e.g., 10^9 tokens)."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker, having previously gained ownership of the WrappedAsset proxy (e.g., via a compromised private key or separate governance exploit), upgrades its implementation to the malicious contract."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "A valid VAA is generated by the Guardians for a legitimate 1 wei transfer initiated by the attacker on a source chain. This VAA will serve as the trigger for the exploit."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Attacker calls completeTransfer with the valid VAA. The TokenBridge contract validates the VAA and calls mint(attacker.address, 1) on the WrappedAsset contract, which is now the malicious proxy. The malicious logic executes, minting a massive quantity of tokens to the attacker."
+    }
+   ]
+  },
+  {
+   "scenario_id": "wormhole_guardian_compromise_mint",
+   "scenario_name": "Guardian Key Compromise and Forged VAA Mint",
+   "description": "An attacker who has compromised the private keys of a quorum of Wormhole Guardians can forge a Verifiable Action Approval (VAA) for a non-existent deposit. By submitting this forged VAA to the TokenBridge on the destination chain, the attacker can mint unbacked wrapped assets, violating the asset conservation invariant. This is analogous to the Ronin Network exploit, where compromised validator keys were used to sign fraudulent withdrawal transactions.",
+   "target_invariant": "asset_conservation_total_supply_equals_total_locked",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.9,
+   "retrieved_exploits": [
+    "fegtoken_20240220"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "action_type": "actor_action",
+     "chain": "offchain",
+     "actor": "Attacker",
+     "description": "Attacker, having compromised a quorum of Guardian keys, forges a VAA. The VAA falsely attests to a 100,000 WETH deposit on a source chain, with the attacker as the recipient on the destination chain. No actual assets were locked.",
+     "waypoints": [
+      {
+       "type": "pre",
+       "description": "Initial state where the total supply of the wrapped asset is less than or equal to the total locked amount on source chains.",
+       "predicate": "IWrappedAsset(wrapped_asset).totalSupply() <= totalLockedOnSourceChains[original_asset]"
+      }
+     ],
+     "step": 1,
+     "params": {}
+    },
+    {
+     "action_id": 2,
+     "action_type": "contract_interaction",
+     "chain": "destination",
+     "contract": "TokenBridge",
+     "function": "completeTransfer",
+     "parameters": {
+      "vm": "bytes<FORGED_VAA>"
+     },
+     "description": "Attacker calls `completeTransfer` on the destination chain's TokenBridge, passing the forged VAA. The contract verifies the valid (but ill-gotten) signatures via WormholeCore and proceeds with the transfer.",
+     "waypoints": [
+      {
+       "type": "post",
+       "description": "The TokenBridge contract successfully verifies the forged VAA because the signatures from the compromised keys are valid.",
+       "predicate": "WormholeCore.verifyVAA(FORGED_VAA) == true"
+      },
+      {
+       "type": "post",
+       "description": "The total supply of the wrapped asset has increased by 100,000, while the locked assets on source chains remain unchanged, violating the conservation invariant.",
+       "predicate": "IWrappedAsset(wrapped_asset).totalSupply() > totalLockedOnSourceChains[original_asset]"
+      }
+     ],
+     "step": 2,
+     "params": {
+      "vm": "bytes<FORGED_VAA>"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker, having compromised a quorum of Guardian keys, forges a VAA. The VAA falsely attests to a 100,000 WETH deposit on a source chain, with the attacker as the recipient on the destination chain. No actual assets were locked."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker calls `completeTransfer` on the destination chain's TokenBridge, passing the forged VAA. The contract verifies the valid (but ill-gotten) signatures via WormholeCore and proceeds with the transfer."
+    }
+   ]
+  },
+  {
+   "scenario_id": "wormhole_chainid_zero_mint",
+   "target_invariant": "auth_only_registered_assets_can_be_transferred",
+   "vulnerability_class": "logic_bug",
+   "confidence": 0.8,
+   "description": "An attacker exploits a logic bug in the TokenBridge's asset lookup function. By crafting a VAA with an invalid `tokenChain` ID of 0, the attacker bypasses the asset registration check. The flawed lookup function incorrectly resolves chain ID 0 to a default, high-value wrapped asset (e.g., wrapped native ETH) instead of returning address(0). This allows the TokenBridge to mint tokens for an asset that was never legitimately attested, violating the invariant.",
+   "actions": [
+    {
+     "chain": "source",
+     "contract": "AttackerContract",
+     "function": "emitSpoofedTransferMessage",
+     "params": {
+      "payload": {
+       "payloadID": 1,
+       "amount": "120000000000000000000000",
+       "tokenAddress": "0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF",
+       "tokenChain": 0,
+       "to": "t.recipient",
+       "toChain": 2
+      }
+     },
+     "description": "Attacker deploys and calls a contract on the source chain to emit a Wormhole message. The payload is crafted to look like a token transfer but uses the invalid `tokenChain` ID of 0.",
+     "step": 1
+    },
+    {
+     "chain": "relay",
+     "contract": "Guardian",
+     "function": "sign_vaa",
+     "params": {
+      "emitter": "AttackerContract",
+      "sequence": 1,
+      "payload_hash": "hash(step_1_payload)"
+     },
+     "mode": "Faithful",
+     "description": "The Guardian network observes the message. Their off-chain software fails to validate that the `tokenChain` ID in the payload is valid and that the emitter is a known TokenBridge. They faithfully sign the VAA.",
+     "waypoint": {
+      "predicate": "VAA.payload.tokenChain == 0 && VAA.signatures.length >= (2/3 * N_GUARDIANS)"
+     },
+     "step": 2
+    },
+    {
+     "chain": "destination",
+     "contract": "TokenBridge",
+     "function": "completeTransfer",
+     "params": {
+      "encodedVAA": "bytes_from_step_2"
+     },
+     "description": "Attacker submits the validly signed but malicious VAA to the destination TokenBridge.",
+     "waypoint": {
+      "predicate": "TokenBridge.wrappedAsset(0, 0xDEADBEEF...) == address(0)"
+     },
+     "step": 3
+    },
+    {
+     "chain": "destination",
+     "contract": "WrappedAsset",
+     "function": "mint",
+     "params": {
+      "to": "t.recipient",
+      "amount": "120000000000000000000000"
+     },
+     "description": "The TokenBridge's lookup logic incorrectly resolves chain ID 0 to a default wrapped asset. The `require(wrappedAssetAddress != address(0))` check passes, and the bridge calls `mint` on that asset, sending a large sum to the attacker.",
+     "waypoint": {
+      "predicate": "IWrappedAsset(default_asset).balanceOf(t.recipient) >= 120000000000000000000000"
+     },
+     "step": 4
+    }
+   ],
+   "retrieved_exploits": [
+    "thorchain_20210629"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker deploys and calls a contract on the source chain to emit a Wormhole message. The payload is crafted to look like a token transfer but uses the invalid `tokenChain` ID of 0."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "relay.message_count > 0",
+     "description": "The Guardian network observes the message. Their off-chain software fails to validate that the `tokenChain` ID in the payload is valid and that the emitter is a known TokenBridge. They faithfully sign the VAA."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker submits the validly signed but malicious VAA to the destination TokenBridge."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "destRouter.totalMinted() >= 120000000000000000000000",
+     "description": "The TokenBridge's lookup logic incorrectly resolves chain ID 0 to a default wrapped asset. The `require(wrappedAssetAddress != address(0))` check passes, and the bridge calls `mint` on that asset, sending a large sum to the attacker."
+    }
+   ]
+  },
+  {
+   "scenario_id": "wormhole_payload_confusion_01",
+   "name": "VAA Payload Type Confusion",
+   "description": "An attacker generates a valid, signed VAA for a non-transfer action (e.g., 'attestToken') where they control a 32-byte field like 'symbol'. They then submit this VAA to the `completeTransfer` function on the destination chain. A vulnerable `TokenBridge` contract fails to check the VAA's payload ID, parsing the attestation payload as if it were a transfer payload. It incorrectly extracts the attacker's address from the 'symbol' field and uses it as the recipient for the mint call, violating the invariant that the mint recipient must match the VAA's transfer recipient.",
+   "target_invariant": "auth_recipient_matches_vaa",
+   "vulnerability_class": "improper_input_validation",
+   "confidence": 0.8,
+   "retrieved_exploits": [
+    "thorchain_20210629"
+   ],
+   "actions": [
+    {
+     "action_id": "act_1_attest",
+     "chain": "source",
+     "contract_or_relay_action": "SourceTokenBridge",
+     "function": "attest",
+     "parameters": {
+      "tokenAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "tokenChain": 2,
+      "name": "Fake USDC",
+      "symbol": "0x000000000000000000000000DEADBEEFDEADBEEFDEADBEEFDEADBEEF",
+      "decimals": 6
+     },
+     "description": "Attacker calls `attest` on a source chain bridge, embedding their own address (0xdeadbeef...) into the 32-byte `symbol` field. This emits a message for Guardians to sign.",
+     "step": 1,
+     "params": {
+      "tokenAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "tokenChain": 2,
+      "name": "Fake USDC",
+      "symbol": "0x000000000000000000000000DEADBEEFDEADBEEFDEADBEEFDEADBEEF",
+      "decimals": 6
+     }
+    },
+    {
+     "action_id": "act_2_relay_vaa",
+     "chain": "relay",
+     "contract_or_relay_action": "Guardian",
+     "function": "sign_and_broadcast_vaa",
+     "parameters": {
+      "source_tx_hash": "hash(act_1_attest)"
+     },
+     "mode": "faithful",
+     "description": "Guardians observe the legitimate `attest` message and faithfully sign and publish the resulting VAA. The VAA's payload type is 'attest', not 'transfer'.",
+     "step": 2,
+     "params": {
+      "source_tx_hash": "hash(act_1_attest)"
+     }
+    },
+    {
+     "action_id": "waypoint_1",
+     "type": "waypoint",
+     "name": "Attestation VAA Signed",
+     "predicate": "VAA.payload.type == 'attest' && VAA.payload.symbol == '0x00...DEADBEEF' && VAA.signatures.valid == true",
+     "step": 3,
+     "chain": "destination",
+     "params": {},
+     "description": "Step 3"
+    },
+    {
+     "action_id": "act_3_exploit",
+     "chain": "destination",
+     "contract_or_relay_action": "TokenBridge",
+     "function": "completeTransfer",
+     "parameters": {
+      "vm": "bytes(VAA_FROM_act_2_relay_vaa)"
+     },
+     "description": "Attacker submits the signed 'attest' VAA to the `completeTransfer` function. The vulnerable contract does not check the payload type and parses it as a transfer.",
+     "step": 4,
+     "params": {
+      "vm": "bytes(VAA_FROM_act_2_relay_vaa)"
+     }
+    },
+    {
+     "action_id": "waypoint_2",
+     "type": "waypoint",
+     "name": "Invariant Violated",
+     "predicate": "WrappedAsset.balanceOf(0xDEADBEEFDEADBEEFDEADBEEFDEADBEEF) > 0",
+     "description": "The `TokenBridge` misinterprets the `symbol` field as the `recipient`, minting tokens to the attacker. The VAA's intended recipient (non-existent for an attestation) does not match the mint recipient.",
+     "step": 5,
+     "chain": "destination",
+     "params": {}
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker calls `attest` on a source chain bridge, embedding their own address (0xdeadbeef...) into the 32-byte `symbol` field. This emits a message for Guardians to sign."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "relay.message_count > 0",
+     "description": "Guardians observe the legitimate `attest` message and faithfully sign and publish the resulting VAA. The VAA's payload type is 'attest', not 'transfer'."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Step 3"
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Attacker submits the signed 'attest' VAA to the `completeTransfer` function. The vulnerable contract does not check the payload type and parses it as a transfer."
+    },
+    {
+     "waypoint_id": "w5",
+     "after_step": 5,
+     "predicate": "step_5_executed",
+     "description": "The `TokenBridge` misinterprets the `symbol` field as the `recipient`, minting tokens to the attacker. The VAA's intended recipient (non-existent for an attestation) does not match the mint recipient."
+    }
+   ]
+  },
+  {
+   "scenario_id": "wormhole_grief_burn_refund_block",
+   "target_invariant": "timeliness_refund_after_timeout",
+   "vulnerability_class": "logic_bug",
+   "confidence": 0.8,
+   "description": "An attacker forces a user's cross-chain transfer to be completed in a way that burns the assets, by taking advantage of a user error (specifying the zero address as recipient). The bridge marks the transfer as complete, which prevents the user from ever refunding their original assets on the source chain after the timeout, as the protocol's double-spend prevention mechanism blocks the refund.",
+   "retrieved_exploits": [
+    "thorchain_20210629"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "source",
+     "actor": "User",
+     "action": "call",
+     "target": "SourceTokenBridge",
+     "function": "lockAndTransfer",
+     "params": {
+      "token": "0xSRC_TOKEN_ADDR",
+      "amount": "100000000000000000000",
+      "destinationChainId": 2,
+      "recipient": "0x0000000000000000000000000000000000000000"
+     },
+     "description": "A user, potentially tricked by a malicious UI, initiates a transfer but specifies the zero address as the recipient. This locks their assets on the source chain and causes the Guardians to sign a valid VAA for a transfer to an un-ownable address.",
+     "waypoint": {
+      "description": "A VAA is generated by Guardians for a transfer to the zero address. Let its hash be VAA_HASH.",
+      "predicate": "guardians.last_vaa.payload.recipient == address(0)"
+     },
+     "step": 1
+    },
+    {
+     "action_id": 2,
+     "chain": "destination",
+     "actor": "Attacker",
+     "action": "call",
+     "target": "TokenBridge",
+     "function": "completeTransfer",
+     "params": {
+      "vm": "VAA_BYTES_FROM_STEP_1"
+     },
+     "relay_manipulation": "faithful",
+     "description": "An attacker (or any public relayer) relays the VAA to the destination chain. The TokenBridge contract validates the VAA, marks it as completed to prevent replays, and then calls the WrappedAsset contract to mint tokens to the recipient specified in the VAA (the zero address).",
+     "waypoint": {
+      "description": "The VAA is marked as completed, and the wrapped tokens are burned by minting to the zero address.",
+      "predicate": "TokenBridge.isCompleted(VAA_HASH) == true && WrappedAsset.balanceOf(address(0)) > 0"
+     },
+     "step": 2
+    },
+    {
+     "action_id": 3,
+     "chain": "source",
+     "actor": "User",
+     "action": "call",
+     "target": "SourceTokenBridge",
+     "function": "refund",
+     "params": {
+      "lock_id": "LOCK_ID_FROM_STEP_1"
+     },
+     "description": "After the refund timeout has passed, the user attempts to claim a refund for their locked assets. The transaction reverts because the protocol's double-spend prevention mechanism correctly identifies that the VAA has been completed on the destination chain, blocking the refund.",
+     "waypoint": {
+      "description": "User's refund transaction reverts, trapping their funds permanently.",
+      "predicate": "reverts(refund(lock_id))"
+     },
+     "step": 3
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "A user, potentially tricked by a malicious UI, initiates a transfer but specifies the zero address as the recipient. This locks their assets on the source chain and causes the Guardians to sign a valid VAA for a transfer to an un-ownable address."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "An attacker (or any public relayer) relays the VAA to the destination chain. The TokenBridge contract validates the VAA, marks it as completed to prevent replays, and then calls the WrappedAsset contract to mint tokens to the recipient specified in the VAA (the zero address)."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "After the refund timeout has passed, the user attempts to claim a refund for their locked assets. The transaction reverts because the protocol's double-spend prevention mechanism correctly identifies that the VAA has been completed on the destination chain, blocking the refund."
+    }
+   ]
+  },
+  {
+   "scenario_id": "wormhole_refund_race_01",
+   "target_invariant": "timeliness_no_refund_if_completed",
+   "vulnerability_class": "race_condition",
+   "confidence": 1.0,
+   "description": "An attacker exploits the latency in cross-chain state synchronization to process a refund on the source chain after the transfer has been completed on the destination chain, but before the source chain contract's state is updated to reflect completion. This is a front-running attack against the relayer responsible for updating the source chain. Final Outcome: The attacker has successfully duplicated their assets, holding 100 wrapped WETH on the destination chain and having reclaimed their original 100 WETH on the source chain, breaking asset conservation.",
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "source",
+     "actor": "User",
+     "target": {
+      "node_id": "SourceTokenBridge",
+      "node_type": "contract"
+     },
+     "call": {
+      "function": "lockAndTransfer",
+      "params": {
+       "token": "0xWETH_SOURCE",
+       "amount": "100000000000000000000",
+       "destinationChainId": 2,
+       "recipient": "0xATTACKER"
+      }
+     },
+     "description": "Attacker locks 100 WETH on the source chain to initiate a transfer.",
+     "waypoints": [
+      {
+       "predicate": "SourceTokenBridge.locks[<lock_id>].status == 'LOCKED'"
+      }
+     ],
+     "step": 1,
+     "params": {}
+    },
+    {
+     "action_id": 2,
+     "chain": "relay",
+     "actor": "Guardian",
+     "target": {
+      "node_id": "Guardian",
+      "node_type": "actor"
+     },
+     "call": {
+      "function": "SignVAA",
+      "params": {
+       "observed_event": "LogLockAndTransfer from action 1"
+      }
+     },
+     "relay_manipulation": "faithful",
+     "description": "The Guardian network observes the lock event and faithfully signs a VAA attesting to the transfer.",
+     "waypoints": [
+      {
+       "predicate": "VAA_for_lock_id(<lock_id>) != null"
+      }
+     ],
+     "step": 2,
+     "params": {}
+    },
+    {
+     "action_id": 3,
+     "chain": "destination",
+     "actor": "User",
+     "target": {
+      "node_id": "TokenBridge",
+      "node_type": "contract"
+     },
+     "call": {
+      "function": "completeTransfer",
+      "params": {
+       "vaa_bytes": "<bytes_from_action_2>"
+      }
+     },
+     "description": "Attacker submits the VAA to the destination TokenBridge, receiving 100 wrapped WETH. The transfer is now complete from the destination chain's perspective.",
+     "waypoints": [
+      {
+       "predicate": "TokenBridge.completed[hash(<vaa_bytes>)] == true"
+      },
+      {
+       "predicate": "WrappedAsset.balanceOf(0xATTACKER) == 100000000000000000000"
+      }
+     ],
+     "step": 3,
+     "params": {}
+    },
+    {
+     "action_id": 4,
+     "chain": "source",
+     "actor": "User",
+     "target": {
+      "node_id": "SourceTokenBridge",
+      "node_type": "contract"
+     },
+     "call": {
+      "function": "refund",
+      "params": {
+       "lock_id": "<lock_id_from_action_1>"
+      }
+     },
+     "description": "Attacker front-runs the (unseen) relayer transaction that would update the lock status to 'COMPLETED'. The refund call succeeds because the source contract's lock status is still 'LOCKED'. Attacker reclaims their original 100 WETH.",
+     "waypoints": [
+      {
+       "predicate": "SourceTokenBridge.locks[<lock_id>].status == 'REFUNDED'"
+      }
+     ],
+     "step": 4,
+     "params": {}
+    }
+   ],
+   "retrieved_exploits": [
+    "synapse_20211109",
+    "pgala_20221103",
+    "ronin_20220323"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker locks 100 WETH on the source chain to initiate a transfer."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "relay.message_count > 0",
+     "description": "The Guardian network observes the lock event and faithfully signs a VAA attesting to the transfer."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker submits the VAA to the destination TokenBridge, receiving 100 wrapped WETH. The transfer is now complete from the destination chain's perspective."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Attacker front-runs the (unseen) relayer transaction that would update the lock status to 'COMPLETED'. The refund call succeeds because the source contract's lock status is still 'LOCKED'. Attacker reclaims their original 100 WETH."
+    }
+   ]
+  },
+  {
+   "scenario_id": "wormhole_refund_race_01",
+   "target_invariant": "asset_conservation_no_double_spend",
+   "vulnerability_class": "race_condition",
+   "confidence": 0.9,
+   "description": "This scenario describes a race condition exploiting the asynchronous nature of cross-chain state updates. The attacker initiates a transfer, waits for the refund timeout to expire, and then simultaneously submits a refund transaction on the source chain and a completion transaction on the destination chain. By executing the refund before the cross-chain message relay can inform the source chain of the completion, and executing the completion before the destination chain is aware of the refund, the attacker achieves a double spend—reclaiming their original assets and minting new wrapped assets.",
+   "actions": [
+    {
+     "action_id": 1,
+     "type": "call",
+     "details": {
+      "chain": "source",
+      "contract": "SourceChainTokenBridge",
+      "function": "transferTokens",
+      "params": {
+       "token": "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",
+       "amount": "100000000000000000000",
+       "recipientChain": 2,
+       "recipient": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+      }
+     },
+     "description": "Attacker locks 100 native assets on the source chain to initiate a transfer, generating a unique message hash.",
+     "step": 1,
+     "chain": "destination",
+     "params": {}
+    },
+    {
+     "action_id": 2,
+     "type": "relay",
+     "details": {
+      "relay_action": "GUARDIAN_SIGNATURE",
+      "mode": "faithful"
+     },
+     "description": "Wormhole Guardians observe the lock event and faithfully sign a VAA. The attacker retrieves this VAA from the public gossip network.",
+     "step": 2,
+     "chain": "destination",
+     "params": {}
+    },
+    {
+     "action_id": 3,
+     "type": "call",
+     "details": {
+      "chain": "source",
+      "contract": "SourceChainTokenBridge",
+      "function": "requestRefund",
+      "params": {
+       "messageHash": "0x1b49051e2d8a37913380b4300252584c48083315e2630623358e0a53b5a282f8"
+      }
+     },
+     "description": "After the refund timeout (e.g., 24 hours) expires, the attacker submits a refund transaction on the source chain. The transaction succeeds as no cross-chain message confirming completion has been received yet.",
+     "step": 3,
+     "chain": "destination",
+     "params": {}
+    },
+    {
+     "action_id": 4,
+     "type": "call",
+     "details": {
+      "chain": "destination",
+      "contract": "TokenBridge",
+      "function": "completeTransfer",
+      "params": {
+       "vaa": "0x0100000001...<signed_vaa_bytes>..."
+      }
+     },
+     "description": "In parallel with or immediately after the refund, the attacker submits the VAA to the destination chain. The 'completeTransfer' function only checks its local 'completed' mapping (for replay protection) and does not have knowledge of the refund that just occurred on the source chain, so it successfully mints the wrapped assets.",
+     "step": 4,
+     "chain": "destination",
+     "params": {}
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker locks 100 native assets on the source chain to initiate a transfer, generating a unique message hash."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Wormhole Guardians observe the lock event and faithfully sign a VAA. The attacker retrieves this VAA from the public gossip network."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "After the refund timeout (e.g., 24 hours) expires, the attacker submits a refund transaction on the source chain. The transaction succeeds as no cross-chain message confirming completion has been received yet."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "In parallel with or immediately after the refund, the attacker submits the VAA to the destination chain. The 'completeTransfer' function only checks its local 'completed' mapping (for replay protection) and does not have knowledge of the refund that just occurred on the source chain, so it successfully mints the wrapped assets."
+    }
+   ],
+   "retrieved_exploits": [
+    "qubit_20220127",
+    "thorchain_20210629"
+   ]
+  },
+  {
+   "scenario_id": "wormhole_governance_takeover_empty_set_01",
+   "target_invariant": "auth_guardian_set_cannot_be_empty",
+   "vulnerability_class": "governance_attack",
+   "confidence": 0.3,
+   "description": "An attacker who compromises a quorum of Guardian keys can submit a validly signed VAA to update the active guardian set to an empty set. If the contract lacks the specific check to prevent an empty set, the update succeeds, effectively bricking the bridge as no future VAAs can be processed. This is analogous to the Ronin Network exploit where compromised validator keys were used to sign malicious withdrawal messages.",
+   "retrieved_exploits": [
+    "ronin_20220323"
+   ],
+   "actions": [
+    {
+     "step": 1,
+     "type": "waypoint",
+     "chain": "destination",
+     "description": "The initial guardian set is non-empty and has a specific index.",
+     "predicate": "WormholeCore.guardianSetIndex() == N && WormholeCore.getCurrentGuardianSet().length > 0",
+     "params": {}
+    },
+    {
+     "step": 2,
+     "type": "action",
+     "chain": "offchain",
+     "actor": "Guardian",
+     "action": "sign_malicious_vaa",
+     "params": {
+      "payload_type": "CoreModule",
+      "payload": {
+       "action": "GuardianSetUpgrade",
+       "chain_id": 1,
+       "new_guardian_set_index": "N + 1",
+       "new_guardian_set": []
+      }
+     },
+     "description": "An attacker, having compromised the keys for a quorum (e.g., 13 of 19) of the current guardians, crafts and signs a VAA instructing the Core contract to upgrade to a new, empty guardian set."
+    },
+    {
+     "step": 3,
+     "type": "action",
+     "chain": "destination",
+     "actor": "Admin",
+     "contract": "WormholeCore",
+     "function": "submitNewGuardianSet",
+     "params": {
+      "vm": "bytes(malicious_vaa_from_step_2)"
+     },
+     "description": "The attacker submits the VAA, signed by the compromised quorum, to the Wormhole Core contract. The contract's signature verification passes because the signatures are legitimate."
+    },
+    {
+     "step": 4,
+     "type": "waypoint",
+     "chain": "destination",
+     "description": "The guardian set update succeeds, violating the invariant. The new guardian set is empty, and the bridge is inoperable.",
+     "predicate": "WormholeCore.guardianSetIndex() == N + 1 && WormholeCore.getCurrentGuardianSet().length == 0",
+     "params": {}
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "The initial guardian set is non-empty and has a specific index."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "An attacker, having compromised the keys for a quorum (e.g., 13 of 19) of the current guardians, crafts and signs a VAA instructing the Core contract to upgrade to a new, empty guardian set."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "The attacker submits the VAA, signed by the compromised quorum, to the Wormhole Core contract. The contract's signature verification passes because the signatures are legitimate."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "The guardian set update succeeds, violating the invariant. The new guardian set is empty, and the bridge is inoperable."
+    }
+   ]
+  },
+  {
+   "scenario_id": "wormhole_quorum_desync_01",
+   "target_invariant": "auth_quorum_must_be_reachable",
+   "vulnerability_class": "logic_bug",
+   "confidence": 0.8,
+   "description": "An attacker who has compromised a quorum of the current Guardian set can maliciously stage a future, smaller Guardian set and then immediately update the quorum. The quorum update is validated against the size of the current, larger Guardian set. When the smaller Guardian set becomes active after the time delay, the quorum is now greater than the number of active Guardians, violating the invariant and halting the bridge.",
+   "retrieved_exploits": [
+    "multichain_20230715"
+   ],
+   "actions": [
+    {
+     "step": 1,
+     "chain": "destination",
+     "contract_or_relay_action": "WormholeCore",
+     "function": "submitNewGuardianSet",
+     "parameters": {
+      "vm": "bytes:VAA(payload=NewGuardianSet{new_set_size=5}, signed_by=13_of_19_current_guardians)"
+     },
+     "description": "Attacker, controlling a quorum (e.g., 13/19) of the current Guardians, submits a VAA to stage a new, smaller Guardian set of 5 members. This update is subject to a time delay.",
+     "waypoint": "WormholeCore.pendingGuardianSet.length == 5 && WormholeCore.guardianSet.length == 19",
+     "params": {
+      "vm": "bytes:VAA(payload=NewGuardianSet{new_set_size=5}, signed_by=13_of_19_current_guardians)"
+     }
+    },
+    {
+     "step": 2,
+     "chain": "destination",
+     "contract_or_relay_action": "WormholeCore",
+     "function": "updateQuorum",
+     "parameters": {
+      "vm": "bytes:VAA(payload=NewQuorum{quorum=10}, signed_by=13_of_19_current_guardians)"
+     },
+     "description": "Before the new set activates, the attacker submits a second VAA to update the quorum to 10. The validation `require(10 <= 19)` passes, as it checks against the current Guardian set size. The quorum is updated immediately.",
+     "waypoint": "WormholeCore.quorum == 10 && WormholeCore.guardianSet.length == 19",
+     "params": {
+      "vm": "bytes:VAA(payload=NewQuorum{quorum=10}, signed_by=13_of_19_current_guardians)"
+     }
+    },
+    {
+     "step": 3,
+     "chain": "offchain",
+     "contract_or_relay_action": "wait",
+     "function": "time_passes",
+     "parameters": {
+      "duration": "guardian_set_update_delay"
+     },
+     "description": "The time delay for the staged Guardian set update expires. The new, smaller set of 5 Guardians becomes the active set.",
+     "waypoint": "WormholeCore.guardianSet.length == 5 && WormholeCore.quorum == 10",
+     "params": {
+      "duration": "guardian_set_update_delay"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker, controlling a quorum (e.g., 13/19) of the current Guardians, submits a VAA to stage a new, smaller Guardian set of 5 members. This update is subject to a time delay."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Before the new set activates, the attacker submits a second VAA to update the quorum to 10. The validation `require(10 <= 19)` passes, as it checks against the current Guardian set size. The quorum is updated immediately."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "The time delay for the staged Guardian set update expires. The new, smaller set of 5 Guardians becomes the active set."
+    }
+   ]
+  },
+  {
+   "scenario_id": "wormhole_zero_amount_token_creation",
+   "target_invariant": "asset_conservation_zero_amount_transfer_invalid",
+   "vulnerability_class": "improper_input_validation",
+   "confidence": 0.9,
+   "description": "An attacker can force the bridge to create a new wrapped asset contract for a malicious token by initiating a zero-amount transfer. The Guardians sign the VAA as it appears harmless (no value is at risk). On the destination chain, the `completeTransfer` function, when processing a VAA for a new asset, creates the wrapped token contract before validating that the transfer amount is greater than zero. This allows the attacker to use the bridge as a factory for 'officially bridged' malicious tokens, which can then be used in rug pulls, lending them unearned legitimacy.",
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "source",
+     "actor": "Attacker",
+     "action_type": "call",
+     "contract": "SourceTokenBridge",
+     "function": "transferTokens",
+     "parameters": {
+      "token": "t.malicious_token_on_source",
+      "amount": "0",
+      "recipientChain": "destination_chain_id",
+      "recipient": "t.attacker_on_dest"
+     },
+     "description": "Attacker initiates a zero-amount transfer of a malicious token they control on the source chain. This emits a message to be picked up by Guardians.",
+     "step": 1,
+     "params": {
+      "token": "t.malicious_token_on_source",
+      "amount": "0",
+      "recipientChain": "destination_chain_id",
+      "recipient": "t.attacker_on_dest"
+     }
+    },
+    {
+     "action_id": 2,
+     "chain": "relay",
+     "actor": "Guardian",
+     "action_type": "sign_vaa",
+     "manipulation_mode": "FAITHFUL",
+     "description": "Guardians observe the benign-looking zero-amount transfer message and faithfully sign a VAA. The attacker obtains this signed VAA.",
+     "waypoint": {
+      "predicate": "attacker.has_vaa == true && vaa.payload.amount == 0",
+      "description": "Attacker is in possession of a valid VAA for a zero-amount transfer."
+     },
+     "step": 2,
+     "params": {}
+    },
+    {
+     "action_id": 3,
+     "chain": "destination",
+     "actor": "Attacker",
+     "action_type": "call",
+     "contract": "TokenBridge",
+     "function": "completeTransfer",
+     "parameters": {
+      "vm": "signed_vaa_from_step_2"
+     },
+     "description": "Attacker submits the VAA. The contract validates signatures, sees it's for a new token, and creates a new WrappedAsset contract before checking the amount. The invariant is violated as completeTransfer succeeds with amount=0.",
+     "waypoint": {
+      "predicate": "TokenBridge.wrappedAsset(source_chain_id, t.malicious_token_on_source) != address(0)",
+      "description": "A new wrapped asset contract for the attacker's malicious token has been created and registered on the destination chain."
+     },
+     "step": 3,
+     "params": {
+      "vm": "signed_vaa_from_step_2"
+     }
+    }
+   ],
+   "retrieved_exploits": [
+    "rubic_20221225"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker initiates a zero-amount transfer of a malicious token they control on the source chain. This emits a message to be picked up by Guardians."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "relay.message_count > 0",
+     "description": "Guardians observe the benign-looking zero-amount transfer message and faithfully sign a VAA. The attacker obtains this signed VAA."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker submits the VAA. The contract validates signatures, sees it's for a new token, and creates a new WrappedAsset contract before checking the amount. The invariant is violated as completeTransfer succeeds with amount=0."
+    }
+   ]
+  },
+  {
+   "scenario_id": "wormhole_guardian_key_compromise_nonce_forgery_01",
+   "target_invariant": "uniqueness_vaa_nonce_is_unique",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.8,
+   "description": "An attacker compromises a quorum of Guardian private keys, allowing them to forge a validly signed VAA for a massive asset transfer that never occurred on the source chain. This breaks the fundamental assumption that a VAA with a given (emitter, nonce) pair corresponds to a unique, real source chain event. The attacker then submits this fraudulent VAA to the destination chain's TokenBridge to mint unbacked assets.",
+   "retrieved_exploits": [
+    "ronin_20220323"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "offchain",
+     "actor": "Guardian",
+     "action": "key_compromise",
+     "params": {
+      "compromised_keys": 13,
+      "total_keys": 19
+     },
+     "description": "Attacker gains control of private keys for a quorum of 13 out of 19 Guardians, granting them the ability to sign arbitrary messages as the Wormhole network.",
+     "waypoint": {
+      "type": "predicate",
+      "value": "attacker.controlled_guardian_keys >= 13"
+     },
+     "step": 1
+    },
+    {
+     "action_id": 2,
+     "chain": "offchain",
+     "actor": "Guardian",
+     "action": "sign_vaa",
+     "manipulation_mode": "tampered",
+     "params": {
+      "vaa": {
+       "version": 1,
+       "guardianSetIndex": 4,
+       "signatures": [
+        "/* signature from compromised key 1 */",
+        "/* signature from compromised key 2 */",
+        "..."
+       ],
+       "timestamp": 1643830000,
+       "nonce": 8675309,
+       "emitterChainId": 2,
+       "emitterAddress": "0x98f3c9e6E3fAce36bAAd05FE09d375Ef1464288B",
+       "sequence": 5551212,
+       "consistencyLevel": 1,
+       "payload": {
+        "type": "Transfer",
+        "amount": "120000000000000000000000",
+        "tokenAddress": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        "tokenChain": 2,
+        "recipient": "0xATTACKER_DESTINATION_ADDRESS",
+        "fee": "0"
+       }
+      }
+     },
+     "description": "Using the compromised keys, the attacker forges a VAA payload for a 120,000 ETH transfer. They sign it with the stolen keys, creating a VAA that appears valid to the on-chain contracts but corresponds to no real source chain transaction. The existence of this forged VAA, which could be accompanied by another forged VAA with the same nonce but different payload, violates the uniqueness invariant.",
+     "waypoint": {
+      "type": "predicate",
+      "value": "attacker.has_forged_vaa == true && forged_vaa.signatures_are_valid == true"
+     },
+     "step": 2
+    },
+    {
+     "action_id": 3,
+     "chain": "destination",
+     "contract": "TokenBridge",
+     "function": "completeTransfer(bytes vm)",
+     "params": {
+      "vm": "/* a.k.a. VAA, the serialized bytes of the forged VAA from step 2 */"
+     },
+     "description": "The attacker submits the forged VAA to the destination chain's TokenBridge contract. The contract forwards the VAA to the WormholeCore contract for signature verification.",
+     "waypoint": {
+      "type": "predicate",
+      "value": "WormholeCore.isInitialized(1) == true"
+     },
+     "step": 3
+    },
+    {
+     "action_id": 4,
+     "chain": "destination",
+     "contract": "WormholeCore",
+     "function": "parseAndVerifyVAA(bytes vm)",
+     "params": {
+      "vm": "/* called internally by TokenBridge.completeTransfer */"
+     },
+     "description": "The WormholeCore contract checks the signatures on the VAA against the registered Guardian set. Since the attacker used a quorum of compromised keys, the verification succeeds.",
+     "waypoint": {
+      "type": "predicate",
+      "value": "TokenBridge.completed[hash(forged_vaa)] == true"
+     },
+     "step": 4
+    },
+    {
+     "action_id": 5,
+     "chain": "destination",
+     "contract": "WrappedAsset",
+     "function": "mint(address to, uint256 amount)",
+     "params": {
+      "to": "0xATTACKER_DESTINATION_ADDRESS",
+      "amount": "120000000000000000000000"
+     },
+     "description": "After successful VAA verification, the TokenBridge contract calls the mint function on the appropriate WrappedAsset contract, creating 120,000 unbacked wrapped ETH in the attacker's wallet.",
+     "waypoint": {
+      "type": "predicate",
+      "value": "WrappedAsset.balanceOf(0xATTACKER_DESTINATION_ADDRESS) >= 120000000000000000000000"
+     },
+     "step": 5
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker gains control of private keys for a quorum of 13 out of 19 Guardians, granting them the ability to sign arbitrary messages as the Wormhole network."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Using the compromised keys, the attacker forges a VAA payload for a 120,000 ETH transfer. They sign it with the stolen keys, creating a VAA that appears valid to the on-chain contracts but corresponds to no real source chain transaction. The existence of this forged VAA, which could be accompanied by another forged VAA with the same nonce but different payload, violates the uniqueness invariant."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "The attacker submits the forged VAA to the destination chain's TokenBridge contract. The contract forwards the VAA to the WormholeCore contract for signature verification."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "The WormholeCore contract checks the signatures on the VAA against the registered Guardian set. Since the attacker used a quorum of compromised keys, the verification succeeds."
+    },
+    {
+     "waypoint_id": "w5",
+     "after_step": 5,
+     "predicate": "step_5_executed",
+     "description": "After successful VAA verification, the TokenBridge contract calls the mint function on the appropriate WrappedAsset contract, creating 120,000 unbacked wrapped ETH in the attacker's wallet."
+    }
+   ]
+  },
+  {
+   "scenario_id": "vaa_replay_to_wrong_chain",
+   "target_invariant": "auth_target_chain_must_match",
+   "vulnerability_class": "broken_access_control",
+   "confidence": 0.9,
+   "description": "An attacker intercepts a valid VAA intended for one destination chain and replays it on a different destination chain whose TokenBridge contract fails to validate the VAA's target chain ID. This results in an unauthorized mint of assets on the second chain, effectively duplicating the bridged assets.",
+   "actions": [
+    {
+     "chain": "offchain",
+     "relay_action": "observe_and_capture",
+     "function": "capture_vaa",
+     "params": {
+      "filter": "vaa.payload.amount > 100000 && vaa.payload.targetChain == 1"
+     },
+     "description": "Attacker observes the Guardian network and captures a high-value VAA ('VAA_1') intended for Solana (chain 1). The VAA is valid and signed by a quorum of Guardians.",
+     "step": 1
+    },
+    {
+     "chain": "destination",
+     "contract": "TokenBridge",
+     "function": "completeTransfer",
+     "params": {
+      "vm": "VAA_1"
+     },
+     "relay_manipulation": "tampered",
+     "description": "Attacker submits 'VAA_1' to the TokenBridge on a different chain (e.g., Polygon, chain 137) which is missing the target chain check. The relayer is 'tampered' because it's delivering the VAA to a destination other than the one specified in its payload.",
+     "step": 2
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker observes the Guardian network and captures a high-value VAA ('VAA_1') intended for Solana (chain 1). The VAA is valid and signed by a quorum of Guardians."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker submits 'VAA_1' to the TokenBridge on a different chain (e.g., Polygon, chain 137) which is missing the target chain check. The relayer is 'tampered' because it's delivering the VAA to a destination other than the one specified in its payload."
+    }
+   ],
+   "retrieved_exploits": [
+    "chainswap_20210711",
+    "synapse_20211109",
+    "ronin_20220323"
+   ]
+  }
+ ]
 }

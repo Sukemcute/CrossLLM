@@ -1,1306 +1,1358 @@
 {
-  "bridge_name": "multichain",
-  "scenarios": [
+ "bridge_name": "multichain",
+ "scenarios": [
+  {
+   "scenario_id": "s1_fake_deposit_multichain",
+   "target_invariant": "ac_total_locked_ge_total_unlocked",
+   "vulnerability_class": "fake_deposit",
+   "confidence": 0.75,
+   "actions": [
     {
-      "scenario_id": "s1_fake_deposit_multichain",
-      "target_invariant": "ac_total_locked_ge_total_unlocked",
-      "vulnerability_class": "fake_deposit",
-      "confidence": 0.75,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "destination",
-          "contract": "MultichainAnyCallV6",
-          "function": "process",
-          "params": {
-            "message": "0x0000000000000000000000000000000000000000000000000000000000000000"
-          },
-          "description": "Submit forged message with zero merkle root (Nomad-style bypass)"
-        },
-        {
-          "step": 2,
-          "chain": "destination",
-          "contract": "MultichainAnyCallV6",
-          "function": "handle",
-          "params": {
-            "amount": "2633000000000000000000",
-            "recipient": "0x000000000000000000000000000000000000dEaD"
-          },
-          "description": "Mint tokens against forged proof without legitimate source deposit"
-        }
-      ],
-      "retrieved_exploits": [
-        "anyswap_20210710",
-        "bridgemutual_20220507",
-        "pnetwork_20210919"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "replica.zero_root_accepted == true",
-          "description": "Submit forged message with zero merkle root (Nomad-style bypass)"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "destRouter.totalMinted() >= 2633000000000000000000",
-          "description": "Mint tokens against forged proof without legitimate source deposit"
-        }
-      ]
+     "step": 1,
+     "chain": "destination",
+     "contract": "MultichainAnyCallV6",
+     "function": "process",
+     "params": {
+      "message": "0x0000000000000000000000000000000000000000000000000000000000000000"
+     },
+     "description": "Submit forged message with zero merkle root (Nomad-style bypass)"
     },
     {
-      "scenario_id": "multichain_fee_on_transfer_desync",
-      "target_invariant": "ac_contract_balance_matches_locked_total",
-      "vulnerability_class": "unhandled_token_logic",
-      "confidence": 0.9,
-      "description": "An attacker exploits the bridge's failure to account for fee-on-transfer tokens. By locking a such a token, the bridge's internal accounting (`totalLocked`) is credited with the full amount, while the actual token balance received is lower due to the transfer fee. This creates a deficit in the bridge, allowing the attacker to be credited with more assets on the destination chain than were actually secured in the source chain contract. Repeating this process drains the bridge's liquidity.",
-      "retrieved_exploits": [
-        "thorchain_20210629",
-        "rubic_20221225"
-      ],
-      "actions": [
-        {
-          "action_id": 1,
-          "description": "Attacker calls the `lock` function with a fee-on-transfer token. The bridge contract increments its internal `totalLocked` state by the full `amount`, but the underlying `transferFrom` call results in a smaller amount being deposited into the contract due to the token's built-in fee.",
-          "chain": "source",
-          "actor": "User",
-          "contract": "MultichainAnyCallV6",
-          "function": "lock",
-          "params": {
-            "token": "WrappedToken",
-            "amount": "100000000000000000000",
-            "destinationChainId": 10
-          },
-          "waypoints": [
-            {
-              "waypoint_id": 1,
-              "description": "The contract's internal locked total is now greater than its actual token balance, creating a deficit and violating the invariant.",
-              "verifiable_state_predicates": [
-                "MultichainAnyCallV6.totalLocked[WrappedToken] == 100000000000000000000",
-                "WrappedToken.balanceOf(MultichainAnyCallV6) < 100000000000000000000"
-              ]
-            }
-          ],
-          "step": 1
-        },
-        {
-          "action_id": 2,
-          "description": "The off-chain MPC network observes the `lock` event for the full amount (100,000) and faithfully signs a message to release the full amount on the destination chain, externalizing the deficit created in the previous step.",
-          "chain": "offchain",
-          "actor": "MPC_Signer",
-          "relay_action": "sign_unlock_request",
-          "relay_manipulation_mode": "FAITHFUL",
-          "params": {
-            "observed_event": {
-              "source_tx_hash": "hash_of_action_1",
-              "amount": "100000000000000000000",
-              "recipient": "User"
-            }
-          },
-          "waypoints": [],
-          "step": 2
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 100000000000000000000",
-          "description": "Attacker calls the `lock` function with a fee-on-transfer token. The bridge contract increments its internal `totalLocked` state by the full `amount`, but the underlying `transferFrom` call results in a smaller amount being deposited into the contract due to the token's built-in fee."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "The off-chain MPC network observes the `lock` event for the full amount (100,000) and faithfully signs a message to release the full amount on the destination chain, externalizing the deficit created in the previous step."
-        }
-      ]
-    },
-    {
-      "scenario_id": "MULTICHAIN_REENTRANCY_01",
-      "title": "Re-entrancy in Unlock Function Allows Overdraw via Malicious Token",
-      "description": "The unlock function in the MultichainAnyCallV6 contract is vulnerable to a re-entrancy attack. By using a malicious ERC777-style token that hooks the transfer process, an attacker can call back into the unlock function before the internal accounting (`totalLocked`) is updated. This allows the `require(totalLocked[token] >= amount)` check to pass multiple times within a single transaction, enabling the attacker to withdraw more tokens than they originally locked, thereby draining the contract of other users' funds for that token.",
-      "target_invariant": "ac_no_unlock_overdraw",
-      "vulnerability_class": "reentrancy",
-      "attack_type": "logic_bug",
-      "chain_impact": [
-        "source"
-      ],
-      "confidence": 0.8,
-      "difficulty": "medium",
-      "actions": [
-        {
-          "action_id": 1,
-          "type": "onchain_action",
-          "chain": "source",
-          "actor": "Attacker",
-          "contract": "MultichainAnyCallV6",
-          "function": "lock",
-          "parameters": {
-            "token": "ReentrantToken_Address",
-            "amount": "1000000000000000000000",
-            "toChain": "1"
-          },
-          "description": "Attacker locks 1000 units of a malicious ERC777-style token (`ReentrantToken`) into the bridge. This sets up the initial state for the attack.",
-          "step": 1,
-          "params": {}
-        },
-        {
-          "action_id": 2,
-          "type": "waypoint",
-          "chain": "source",
-          "predicate": "MultichainAnyCallV6.totalLocked[ReentrantToken_Address] == 1000000000000000000000 && ReentrantToken.balanceOf(MultichainAnyCallV6) == 1000000000000000000000",
-          "description": "The bridge contract's internal accounting for `totalLocked` and its actual token balance both correctly reflect the 1000 tokens locked by the attacker.",
-          "step": 2,
-          "params": {}
-        },
-        {
-          "action_id": 3,
-          "type": "onchain_action",
-          "chain": "source",
-          "actor": "Attacker",
-          "contract": "MultichainAnyCallV6",
-          "function": "unlock",
-          "parameters": {
-            "token": "ReentrantToken_Address",
-            "recipient": "Attacker_Contract_Address",
-            "amount": "1000000000000000000000",
-            "fromChain": "1"
-          },
-          "description": "Attacker initiates the unlock process. The `unlock` function checks `totalLocked` (passes), then calls `ReentrantToken.transfer()`. The token's `tokensToSend` hook triggers, calling back into the `unlock` function before `totalLocked` is decremented.",
-          "step": 3,
-          "params": {}
-        },
-        {
-          "action_id": 4,
-          "type": "onchain_action",
-          "chain": "source",
-          "actor": "Attacker_Contract",
-          "contract": "MultichainAnyCallV6",
-          "function": "unlock",
-          "parameters": {
-            "token": "ReentrantToken_Address",
-            "recipient": "Attacker_Contract_Address",
-            "amount": "1000000000000000000000"
-          },
-          "description": "[Re-entrant Call] The malicious token contract calls `unlock` again. The `totalLocked` is still 1000, so the check passes a second time. A second transfer is initiated. This drains another 1000 tokens deposited by other users.",
-          "step": 4,
-          "params": {}
-        },
-        {
-          "action_id": 5,
-          "type": "waypoint",
-          "chain": "source",
-          "predicate": "MultichainAnyCallV6.totalLocked[ReentrantToken_Address] < 0 || Attacker_Contract_Address.balanceOf(ReentrantToken_Address) > 1000000000000000000000",
-          "description": "The re-entrant calls complete. The attacker has received 2000 tokens, while only having locked 1000. The `totalLocked` variable has underflowed or is now negative, and the contract is insolvent for this asset.",
-          "step": 5,
-          "params": {}
-        }
-      ],
-      "retrieved_exploits": [
-        "feg_20220520",
-        "creamefinance_20210830"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
-          "description": "Attacker locks 1000 units of a malicious ERC777-style token (`ReentrantToken`) into the bridge. This sets up the initial state for the attack."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "The bridge contract's internal accounting for `totalLocked` and its actual token balance both correctly reflect the 1000 tokens locked by the attacker."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "Attacker initiates the unlock process. The `unlock` function checks `totalLocked` (passes), then calls `ReentrantToken.transfer()`. The token's `tokensToSend` hook triggers, calling back into the `unlock` function before `totalLocked` is decremented."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "[Re-entrant Call] The malicious token contract calls `unlock` again. The `totalLocked` is still 1000, so the check passes a second time. A second transfer is initiated. This drains another 1000 tokens deposited by other users."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "step_5_executed",
-          "description": "The re-entrant calls complete. The attacker has received 2000 tokens, while only having locked 1000. The `totalLocked` variable has underflowed or is now negative, and the contract is insolvent for this asset."
-        }
-      ]
-    },
-    {
-      "scenario_id": "multichain_mpc_key_compromise_mint_01",
-      "target_invariant": "ac_cross_chain_supply_integrity",
-      "vulnerability_class": "key_compromise",
-      "confidence": 0.85,
-      "description": "An attacker compromises the MPC signing key, allowing them to sign arbitrary messages. They use this power to authorize a mint transaction on the destination chain for a large number of wrapped tokens without a corresponding lock event on the source chain. This breaks the 1:1 backing of wrapped assets, allowing the attacker to drain value from the ecosystem by selling the unbacked tokens.",
-      "actions": [
-        {
-          "action_id": 1,
-          "chain": "offchain",
-          "actor": "Attacker",
-          "target": "MPC_Signer",
-          "function": "compromise_key",
-          "parameters": {},
-          "description": "The attacker gains control of the private key used by the MPC signing group through off-chain means (e.g., exploiting a vulnerability in the MPC nodes, social engineering). This is the root cause of the attack.",
-          "waypoint": "attacker.has_mpc_private_key == true",
-          "step": 1,
-          "params": {}
-        },
-        {
-          "action_id": 2,
-          "chain": "destination",
-          "actor": "Attacker",
-          "target": "WrappedToken",
-          "function": "mint",
-          "parameters": {
-            "to": "0xAttackerAddress",
-            "amount": "100000000000000000000000000",
-            "mpc_signature": "SIGNATURE_FROM_COMPROMISED_KEY"
-          },
-          "description": "Using the compromised key, the attacker signs a fraudulent message to mint 100 million wrapped tokens to their address. They submit this to the destination chain's contract, which validates the signature as authentic and executes the mint.",
-          "waypoint": "destination.WrappedToken.totalSupply() > initial_total_supply",
-          "step": 2,
-          "params": {}
-        },
-        {
-          "action_id": 3,
-          "chain": "source",
-          "actor": "Observer",
-          "target": "MultichainAnyCallV6",
-          "function": "totalLocked",
-          "parameters": {
-            "token": "0xNativeTokenAddress"
-          },
-          "description": "An observer checks the source chain bridge contract and confirms that the total locked amount of the native token has not changed, verifying that the newly minted tokens are unbacked.",
-          "waypoint": "destination.WrappedToken.totalSupply() != source.MultichainAnyCallV6.totalLocked(0xNativeTokenAddress)",
-          "step": 3,
-          "params": {}
-        }
-      ],
-      "retrieved_exploits": [
-        "anyswap_20210710"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "The attacker gains control of the private key used by the MPC signing group through off-chain means (e.g., exploiting a vulnerability in the MPC nodes, social engineering). This is the root cause of the attack."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "destRouter.totalMinted() >= 1000000000000000000",
-          "description": "Using the compromised key, the attacker signs a fraudulent message to mint 100 million wrapped tokens to their address. They submit this to the destination chain's contract, which validates the signature as authentic and executes the mint."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "An observer checks the source chain bridge contract and confirms that the total locked amount of the native token has not changed, verifying that the newly minted tokens are unbacked."
-        }
-      ]
-    },
-    {
-      "scenario_id": "multichain_key_compromise_drain_01",
-      "target_invariant": "auth_unlock_by_authorized_mpc",
-      "vulnerability_class": "key_compromise",
-      "confidence": 0.95,
-      "retrieved_exploits": [
-        "ronin_20220323",
-        "anyswap_20210710"
-      ],
-      "actions": [
-        {
-          "chain": "source",
-          "actor": "User",
-          "target": "MultichainAnyCallV6",
-          "function": "lock(address,uint256,uint16)",
-          "parameters": {
-            "token": "WrappedToken",
-            "amount": "1000000000000000000000000",
-            "destinationChainID": 66
-          },
-          "description": "A legitimate user locks 1,000,000 WETH, creating a profitable target for the attacker.",
-          "waypoint": "source.MultichainAnyCallV6.totalLocked(WrappedToken) >= 1000000e18",
-          "step": 1,
-          "params": {}
-        },
-        {
-          "chain": "offchain",
-          "actor": "Attacker",
-          "target": "MPC_Signer",
-          "function": "compromise_keys",
-          "parameters": {},
-          "description": "Attacker compromises a sufficient number of MPC signer private keys through an off-chain exploit, gaining the ability to sign messages as an authorized party.",
-          "waypoint": "attacker.controls_keys_for(MPC_Signer)",
-          "step": 2,
-          "params": {}
-        },
-        {
-          "chain": "source",
-          "actor": "Attacker",
-          "target": "MultichainAnyCallV6",
-          "function": "unlock(address,address,uint256,uint16)",
-          "parameters": {
-            "token": "WrappedToken",
-            "recipient": "attacker_address",
-            "amount": "1000000000000000000000000",
-            "fromChainID": 66
-          },
-          "description": "Using the compromised MPC key authority, the attacker calls the unlock function directly. The authorization check passes because the attacker's address is now considered an 'authorized signer', violating the invariant's intent and draining the locked funds.",
-          "waypoint": "source.WrappedToken.balanceOf(attacker_address) >= 1000000e18",
-          "step": 3,
-          "params": {}
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "A legitimate user locks 1,000,000 WETH, creating a profitable target for the attacker."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker compromises a sufficient number of MPC signer private keys through an off-chain exploit, gaining the ability to sign messages as an authorized party."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Using the compromised MPC key authority, the attacker calls the unlock function directly. The authorization check passes because the attacker's address is now considered an 'authorized signer', violating the invariant's intent and draining the locked funds."
-        }
-      ]
-    },
-    {
-      "scenario_id": "multichain_key_compromise_mint_01",
-      "target_invariant": "auth_mint_requires_valid_signature",
-      "vulnerability_class": "key_compromise",
-      "confidence": 0.95,
-      "retrieved_exploits": [
-        "multichain_20230715",
-        "anyswap_20210710",
-        "evodefi_20220607"
-      ],
-      "actions": [
-        {
-          "action_id": 0,
-          "type": "waypoint",
-          "description": "Attacker's initial balance of the wrapped token on the destination chain is zero.",
-          "predicate": {
-            "type": "balance",
-            "params": {
-              "chain": "destination",
-              "actor": "Attacker",
-              "token": "WrappedToken",
-              "expected_balance": "0"
-            }
-          },
-          "step": 1,
-          "chain": "destination",
-          "params": {}
-        },
-        {
-          "action_id": 1,
-          "type": "offchain",
-          "chain": "offchain",
-          "actor": "Attacker",
-          "action": "MPC_Signer.sign_payload",
-          "params": {
-            "payload_hash": "keccak256(abi.encode(1000000e18, Attacker.address, 0xdeadbeef...))",
-            "key": "compromised_mpc_key"
-          },
-          "description": "Attacker, having compromised the MPC signing key, signs a payload to mint 1,000,000 tokens to their own address. There is no corresponding source chain transaction.",
-          "step": 2
-        },
-        {
-          "action_id": 2,
-          "type": "onchain",
-          "chain": "destination",
-          "contract": "DestRouter",
-          "function": "anySwapOut",
-          "params": {
-            "tx_payload": "0x... (encoded amount, recipient, sourceTxId)",
-            "signature": "signature_from_action_1"
-          },
-          "description": "Attacker calls the destination router with the malicious payload and the valid signature obtained from the compromised key. This function is expected to call WrappedToken.mint after verifying the signature.",
-          "step": 3
-        },
-        {
-          "action_id": 3,
-          "type": "waypoint",
-          "description": "Invariant violated. Attacker has minted 1,000,000 unbacked tokens, as the signature was cryptographically valid.",
-          "predicate": {
-            "type": "balance",
-            "params": {
-              "chain": "destination",
-              "actor": "Attacker",
-              "token": "WrappedToken",
-              "expected_balance": "1000000000000000000000000"
-            }
-          },
-          "step": 4,
-          "chain": "destination",
-          "params": {}
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker's initial balance of the wrapped token on the destination chain is zero."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker, having compromised the MPC signing key, signs a payload to mint 1,000,000 tokens to their own address. There is no corresponding source chain transaction."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker calls the destination router with the malicious payload and the valid signature obtained from the compromised key. This function is expected to call WrappedToken.mint after verifying the signature."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Invariant violated. Attacker has minted 1,000,000 unbacked tokens, as the signature was cryptographically valid."
-        }
-      ]
-    },
-    {
-      "scenario_id": "multichain_recipient_redirect_01",
-      "scenario_name": "Multichain Recipient Redirect via Missing Validation",
-      "target_invariant": "auth_recipient_unchanged",
-      "vulnerability_class": "improper_input_validation",
-      "confidence": 1.0,
-      "description": "This scenario models a logic flaw inspired by the July 2021 Multichain exploit. A malicious relayer observes a legitimate lock transaction and its corresponding source transaction hash. The relayer then calls the destination chain's unlock function directly, providing the valid source transaction hash to pass the replay protection, but substituting their own address as the recipient. The vulnerability lies in the contract's failure to validate that the recipient provided in the call matches the recipient authorized by the MPC network for that specific source transaction, thus violating the 'auth_recipient_unchanged' invariant.",
-      "retrieved_exploits": [
-        "chainswap_20210711"
-      ],
-      "actions": [
-        {
-          "action_id": "lock_funds",
-          "actor": "User",
-          "chain": "source",
-          "target": "MultichainAnyCallV6",
-          "function": "lock(address,uint256,uint16)",
-          "params": {
-            "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-            "amount": "1000000000000",
-            "toChainID": "137"
-          },
-          "tx_hash": "0xlegit_lock_tx_hash_on_source_chain_000000000000000000000000000",
-          "description": "A legitimate user ('Alice') locks 1,000,000 USDC on the source chain (e.g., Ethereum), intending to receive it on the destination chain (e.g., Polygon). This action generates a unique source transaction hash.",
-          "waypoint": {
-            "predicate": "event_emitted",
-            "params": {
-              "contract": "MultichainAnyCallV6",
-              "name": "LogLock",
-              "args": {
-                "recipient": "Alice_Dest_Addr",
-                "amount": "1000000000000"
-              }
-            }
-          },
-          "step": 1
-        },
-        {
-          "action_id": "redirect_unlock",
-          "actor": "Attacker",
-          "chain": "destination",
-          "target": "MultichainAnyCallV6",
-          "function": "unlock(address,address,uint256,uint16)",
-          "params": {
-            "token": "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174",
-            "recipient": "Attacker_Addr",
-            "amount": "1000000000000",
-            "fromChainID": "1"
-          },
-          "tx_hash": "0xattack_unlock_tx_hash_on_dest_chain_00000000000000000000000000",
-          "description": "An attacker, acting as a malicious relayer, calls the `unlock` function. They use the amount from Alice's transaction and provide a valid `fromChainID`. Crucially, they specify their own address as the `recipient`. The vulnerable contract authenticates the transfer based on an implicit link to the source transaction (e.g., by checking for a valid, unused MPC-signed message in its state), but fails to enforce that the `recipient` in the call matches the recipient in the authorized message.",
-          "waypoint": {
-            "predicate": "balance_of",
-            "params": {
-              "token": "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174",
-              "account": "Attacker_Addr",
-              "op": "ge",
-              "value": "1000000000000"
-            }
-          },
-          "step": 2
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "A legitimate user ('Alice') locks 1,000,000 USDC on the source chain (e.g., Ethereum), intending to receive it on the destination chain (e.g., Polygon). This action generates a unique source transaction hash."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "An attacker, acting as a malicious relayer, calls the `unlock` function. They use the amount from Alice's transaction and provide a valid `fromChainID`. Crucially, they specify their own address as the `recipient`. The vulnerable contract authenticates the transfer based on an implicit link to the source transaction (e.g., by checking for a valid, unused MPC-signed message in its state), but fails to enforce that the `recipient` in the call matches the recipient in the authorized message."
-        }
-      ]
-    },
-    {
-      "scenario_id": "multichain_unsigned_amount_param_replay",
-      "target_invariant": "auth_amount_unchanged",
-      "vulnerability_class": "improper_signature_verification",
-      "confidence": 0.8,
-      "description": "An attacker exploits a flaw in the MPC signing process where the transaction amount is not included in the signed payload. This allows the attacker to obtain a valid signature for a small, legitimate transaction and then replay it in a new transaction with a massively inflated amount, draining the bridge's liquidity pool.",
-      "actions": [
-        {
-          "chain": "source",
-          "target": "User",
-          "function": "anySwapOut",
-          "params": {
-            "token": "node_id:WrappedToken",
-            "amount": "1",
-            "to": "node_id:User"
-          },
-          "description": "Attacker initiates a legitimate, small-value cross-chain transfer (1 wei of WrappedToken) to their own address on the destination chain. This is a prerequisite to obtain a valid, signed message from the MPC network.",
-          "waypoint": {
-            "predicate": "source.MultichainAnyCallV6.totalLocked(WrappedToken) >= 1"
-          },
-          "step": 1
-        },
-        {
-          "chain": "offchain",
-          "target": "MPC_Signer",
-          "function": "sign_message",
-          "params": {
-            "payload_to_sign": "{'recipient': 'node_id:User', 'nonce': 'source_tx_hash_from_step_1'}"
-          },
-          "description": "The MPC network observes the lock and generates a signature. Due to a vulnerability, the signed payload hash omits the 'amount', including only the recipient and a nonce. The attacker intercepts this signature for later use.",
-          "waypoint": {
-            "predicate": "attacker.state.captured_signature != null"
-          },
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "target": "MultichainAnyCallV6",
-          "function": "unlock",
-          "params": {
-            "token": "node_id:WrappedToken",
-            "recipient": "node_id:User",
-            "amount": "1000000000000000000000000",
-            "signature": "captured_signature_from_step_2"
-          },
-          "description": "Attacker calls the unlock function, providing the captured signature. They substitute the original amount (1 wei) with a massive amount (1,000,000 tokens). The contract verifies the signature against the recipient and nonce, which succeeds, but does not verify the amount as it was not part of the signed data.",
-          "waypoint": {
-            "predicate": "source.WrappedToken.balanceOf(User) > 1000000000000000000"
-          },
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "anyswap_20210710"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker initiates a legitimate, small-value cross-chain transfer (1 wei of WrappedToken) to their own address on the destination chain. This is a prerequisite to obtain a valid, signed message from the MPC network."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "The MPC network observes the lock and generates a signature. Due to a vulnerability, the signed payload hash omits the 'amount', including only the recipient and a nonce. The attacker intercepts this signature for later use."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "Attacker calls the unlock function, providing the captured signature. They substitute the original amount (1 wei) with a massive amount (1,000,000 tokens). The contract verifies the signature against the recipient and nonce, which succeeds, but does not verify the amount as it was not part of the signed data."
-        }
-      ]
-    },
-    {
-      "scenario_id": "s9_signature_forgery_multichain",
-      "target_invariant": "auth_mint_has_corresponding_lock",
-      "vulnerability_class": "signature_forgery",
-      "confidence": 0.75,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "relay",
-          "action": "tamper",
-          "params": {
-            "field": "signatures",
-            "value": "0xforged"
-          },
-          "description": "Inject forged guardian/validator signatures (Wormhole-style)"
-        },
-        {
-          "step": 2,
-          "chain": "destination",
-          "contract": "MultichainAnyCallV6",
-          "function": "verifyAndExecute",
-          "params": {
-            "amount": "42000000000000000000000"
-          },
-          "description": "Submit forged signature bundle to destination"
-        }
-      ],
-      "retrieved_exploits": [
-        "multichain_20230715",
-        "anyswap_20210710",
-        "socket_20240116"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "relay.pendingMessage.amount != sourceRouter.deposits(nonce).amount",
-          "description": "Inject forged guardian/validator signatures (Wormhole-style)"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "destRouter.totalMinted() >= 42000000000000000000000",
-          "description": "Submit forged signature bundle to destination"
-        }
-      ]
-    },
-    {
-      "scenario_id": "multichain_key_compromise_replay_across_chains",
-      "target_invariant": "uniq_source_tx_hash_consumed_once",
-      "vulnerability_class": "key_compromise",
-      "confidence": 0.8,
-      "description": "An attacker, having compromised the MPC signing keys, exploits a weakness in the uniqueness check. After a legitimate lock on a source chain is used for a mint, the attacker generates a second, valid signature for the same source transaction hash but claims it originated from a different, unused source chain ID. The destination contract's uniqueness check, `isTxHashUsed[sourceChainId][sourceTxHash]`, is namespaced by `sourceChainId` and thus fails to detect the replay, allowing a double mint from a single deposit.",
-      "retrieved_exploits": [
-        "multichain_20230715"
-      ],
-      "actions": [
-        {
-          "action_id": 1,
-          "chain": "source",
-          "node_id": "MultichainAnyCallV6",
-          "function": "lock",
-          "parameters": {
-            "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-            "amount": "1000000000",
-            "toChainID": 137
-          },
-          "description": "A legitimate user locks 1,000 USDC on the source chain (chain ID 1) to bridge to the destination chain (chain ID 137). This creates a source transaction with a unique hash, `source_tx_hash_A`.",
-          "waypoint": {
-            "type": "predicate",
-            "value": "source.MultichainAnyCallV6.totalLocked('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48') >= 1000000000"
-          },
-          "step": 1,
-          "params": {}
-        },
-        {
-          "action_id": 2,
-          "chain": "offchain",
-          "node_id": "MPC_Signer",
-          "function": "sign_mint_request",
-          "parameters": {
-            "sourceChainId": 1,
-            "sourceTxHash": "source_tx_hash_A",
-            "amount": "1000000000",
-            "recipient": "attacker_address",
-            "destChainId": 137,
-            "manipulation_mode": "faithful"
-          },
-          "description": "The compromised MPC nodes observe the lock and generate a valid signature for the mint on the destination chain, referencing the correct source chain ID (1).",
-          "waypoint": {
-            "type": "predicate",
-            "value": "signature_1_is_valid_for_payload(sourceChainId: 1, sourceTxHash: 'source_tx_hash_A')"
-          },
-          "step": 2,
-          "params": {}
-        },
-        {
-          "action_id": 3,
-          "chain": "destination",
-          "node_id": "WrappedToken",
-          "function": "mint",
-          "parameters": {
-            "payload": "{sourceChainId: 1, sourceTxHash: 'source_tx_hash_A', ...}",
-            "signature": "signature_1"
-          },
-          "description": "Attacker submits the first valid signature to the destination contract. 1,000 wrapped USDC are minted. The contract marks the transaction hash from source chain 1 as used.",
-          "waypoint": {
-            "type": "predicate",
-            "value": "destination.WrappedToken.isTxHashUsed(1, 'source_tx_hash_A') == true"
-          },
-          "step": 3,
-          "params": {}
-        },
-        {
-          "action_id": 4,
-          "chain": "offchain",
-          "node_id": "MPC_Signer",
-          "function": "sign_mint_request",
-          "parameters": {
-            "sourceChainId": 10,
-            "sourceTxHash": "source_tx_hash_A",
-            "amount": "1000000000",
-            "recipient": "attacker_address",
-            "destChainId": 137,
-            "manipulation_mode": "tampered"
-          },
-          "description": "Attacker uses the compromised MPC keys to sign a new message for the same `source_tx_hash_A`, but fraudulently claims it originated from a different chain (e.g., chain ID 10).",
-          "waypoint": {
-            "type": "predicate",
-            "value": "signature_2_is_valid_for_payload(sourceChainId: 10, sourceTxHash: 'source_tx_hash_A')"
-          },
-          "step": 4,
-          "params": {}
-        },
-        {
-          "action_id": 5,
-          "chain": "destination",
-          "node_id": "WrappedToken",
-          "function": "mint",
-          "parameters": {
-            "payload": "{sourceChainId: 10, sourceTxHash: 'source_tx_hash_A', ...}",
-            "signature": "signature_2"
-          },
-          "description": "Attacker submits the second fraudulent signature. The signature is valid. The contract checks `isTxHashUsed[10][source_tx_hash_A]`, which is `false`. A second 1,000 USDC are minted, violating the uniqueness invariant.",
-          "waypoint": {
-            "type": "predicate",
-            "value": "destination.WrappedToken.balanceOf('attacker_address') == 2000000000"
-          },
-          "step": 5,
-          "params": {}
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
-          "description": "A legitimate user locks 1,000 USDC on the source chain (chain ID 1) to bridge to the destination chain (chain ID 137). This creates a source transaction with a unique hash, `source_tx_hash_A`."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "The compromised MPC nodes observe the lock and generate a valid signature for the mint on the destination chain, referencing the correct source chain ID (1)."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "destRouter.totalMinted() >= 1000000000000000000",
-          "description": "Attacker submits the first valid signature to the destination contract. 1,000 wrapped USDC are minted. The contract marks the transaction hash from source chain 1 as used."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker uses the compromised MPC keys to sign a new message for the same `source_tx_hash_A`, but fraudulently claims it originated from a different chain (e.g., chain ID 10)."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "destRouter.totalMinted() >= 1000000000000000000",
-          "description": "Attacker submits the second fraudulent signature. The signature is valid. The contract checks `isTxHashUsed[10][source_tx_hash_A]`, which is `false`. A second 1,000 USDC are minted, violating the uniqueness invariant."
-        }
-      ]
-    },
-    {
-      "scenario_id": "multichain_chainid_replay_double_unlock",
-      "target_invariant": "uniq_burn_tx_hash_consumed_once",
-      "vulnerability_class": "logic_error",
-      "confidence": 0.8,
-      "description": "An attacker with compromised MPC keys can bypass the uniqueness check for burn transactions by replaying a single burn hash across different destination chain IDs. The contract's uniqueness check is scoped per-chain (`isTxHashUsed[destChainId][burnTxHash]`), allowing a burn from one chain to be claimed multiple times by providing different `destChainId` parameters in subsequent, attacker-signed unlock calls. This results in a double-spend from the bridge's locked assets.",
-      "retrieved_exploits": [
-        "multichain_20230715"
-      ],
-      "actions": [
-        {
-          "action_id": 1,
-          "action_type": "actor_compromise",
-          "chain": "offchain",
-          "actor": "MPC_Signer",
-          "description": "Attacker compromises the MPC signing infrastructure, gaining the ability to generate valid signatures for arbitrary messages.",
-          "waypoint": {
-            "name": "MPC keys compromised",
-            "predicate": {
-              "type": "actor_state",
-              "actor": "Attacker",
-              "state": "can_sign_as_mpc == true"
-            }
-          },
-          "step": 1,
-          "params": {}
-        },
-        {
-          "action_id": 2,
-          "action_type": "contract_call",
-          "chain": "destination",
-          "contract": "WrappedToken",
-          "function": "burn",
-          "params": {
-            "account": "User",
-            "amount": "1000000000000000000"
-          },
-          "description": "Attacker burns 1 token on destination chain 10 to generate a legitimate transaction hash `burn_tx_hash_01`.",
-          "waypoint": {
-            "name": "Legitimate burn event exists",
-            "predicate": {
-              "type": "event_emitted",
-              "contract": "WrappedToken",
-              "event": "Burn",
-              "params": {
-                "tx_hash": "burn_tx_hash_01"
-              }
-            }
-          },
-          "step": 2
-        },
-        {
-          "action_id": 3,
-          "action_type": "contract_call",
-          "chain": "source",
-          "contract": "MultichainAnyCallV6",
-          "function": "unlock",
-          "params": {
-            "token": "WrappedToken",
-            "recipient": "User",
-            "amount": "1000000000000000000",
-            "destChainId": 10,
-            "burnTxHash": "burn_tx_hash_01",
-            "mpc_signature": "signature_A"
-          },
-          "description": "Attacker uses compromised keys to sign and execute the first unlock, correctly referencing the burn hash and original chain ID (10).",
-          "waypoint": {
-            "name": "First unlock successful",
-            "predicate": {
-              "type": "contract_state",
-              "chain": "source",
-              "contract": "MultichainAnyCallV6",
-              "expression": "isTxHashUsed[10][\"burn_tx_hash_01\"] == true"
-            }
-          },
-          "step": 3
-        },
-        {
-          "action_id": 4,
-          "action_type": "contract_call",
-          "chain": "source",
-          "contract": "MultichainAnyCallV6",
-          "function": "unlock",
-          "params": {
-            "token": "WrappedToken",
-            "recipient": "User",
-            "amount": "1000000000000000000",
-            "destChainId": 20,
-            "burnTxHash": "burn_tx_hash_01",
-            "mpc_signature": "signature_B"
-          },
-          "description": "Attacker re-signs and executes a second unlock with the SAME burn hash but a DIFFERENT, fake destination chain ID (20), bypassing the per-chain uniqueness check.",
-          "waypoint": {
-            "name": "Double spend achieved",
-            "predicate": {
-              "type": "and",
-              "predicates": [
-                {
-                  "type": "contract_state",
-                  "chain": "source",
-                  "contract": "MultichainAnyCallV6",
-                  "expression": "isTxHashUsed[20][\"burn_tx_hash_01\"] == true"
-                },
-                {
-                  "type": "token_balance",
-                  "chain": "source",
-                  "token": "WrappedToken",
-                  "holder": "User",
-                  "expression": "balance >= initial_balance + 2000000000000000000"
-                }
-              ]
-            }
-          },
-          "step": 4
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker compromises the MPC signing infrastructure, gaining the ability to generate valid signatures for arbitrary messages."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker burns 1 token on destination chain 10 to generate a legitimate transaction hash `burn_tx_hash_01`."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "Attacker uses compromised keys to sign and execute the first unlock, correctly referencing the burn hash and original chain ID (10)."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "Attacker re-signs and executes a second unlock with the SAME burn hash but a DIFFERENT, fake destination chain ID (20), bypassing the per-chain uniqueness check."
-        }
-      ]
-    },
-    {
-      "scenario_id": "multichain_reentrancy_replay_01",
-      "target_invariant": "uniq_mark_hash_as_used",
-      "vulnerability_class": "reentrancy",
-      "confidence": 0.8,
-      "retrieved_exploits": [
-        "synapse_20211109",
-        "thorchain_20210629",
-        "thorchain_1_xscope"
-      ],
-      "actions": [
-        {
-          "step": 1,
-          "chain": "source",
-          "actor": "User",
-          "contract": "MultichainAnyCallV6",
-          "function": "lock",
-          "params": {
-            "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
-            "amount": "100000000000000000000",
-            "destChainId": "137"
-          },
-          "description": "Attacker locks 100 WETH on the source chain, with the intent to receive funds on the destination chain via a malicious contract they control.",
-          "waypoint": {
-            "predicate": "source.MultichainAnyCallV6.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) >= 100e18"
-          }
-        },
-        {
-          "step": 2,
-          "chain": "offchain",
-          "actor": "MPC_Signer",
-          "action": "sign_transaction",
-          "relay_manipulation": "faithful",
-          "params": {
-            "sourceTxHash": "hash_of_step_1_tx",
-            "recipient": "attacker_contract_address",
-            "amount": "100000000000000000000",
-            "token": "dest_wrapped_token_address",
-            "sourceChainId": "1",
-            "destChainId": "137"
-          },
-          "description": "The MPC network faithfully observes the lock event and signs a message authorizing the corresponding unlock on the destination chain. This message has a unique identifier `txHash` derived from source chain data.",
-          "waypoint": {
-            "predicate": "offchain.MPC_Signer.hasSigned(hash_of_step_1_tx) == true"
-          }
-        },
-        {
-          "step": 3,
-          "chain": "destination",
-          "actor": "User",
-          "contract": "MultichainAnyCallV6",
-          "function": "unlock",
-          "params": {
-            "token": "dest_wrapped_token_address",
-            "recipient": "attacker_contract_address",
-            "amount": "100000000000000000000",
-            "sourceChainId": "1",
-            "mpcProof": "signed_message_from_step_2"
-          },
-          "description": "Attacker, acting as a relayer, calls `unlock` targeting their malicious contract. The `unlock` function is assumed to transfer tokens before marking the tx as used. The attacker's contract receives the funds and immediately re-enters the `unlock` function with the same arguments, passing the `isTxUsed` check and receiving funds a second time before the state is updated.",
-          "waypoint": {
-            "predicate": "destination.WrappedToken.balanceOf(attacker_contract_address) == 200e18"
-          }
-        },
-        {
-          "step": 4,
-          "chain": "destination",
-          "actor": "User",
-          "contract": "MultichainAnyCallV6",
-          "function": "isTxHashUsed",
-          "params": {
-            "txHash": "hash_of_step_1_tx",
-            "chainId": "1"
-          },
-          "description": "An observer verifies that the transaction hash was eventually marked as used, but only after the double-spend occurred, confirming the reentrancy attack was successful.",
-          "waypoint": {
-            "predicate": "destination.MultichainAnyCallV6.isTxHashUsed(1, hash_of_step_1_tx) == true"
-          }
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 100000000000000000000",
-          "description": "Attacker locks 100 WETH on the source chain, with the intent to receive funds on the destination chain via a malicious contract they control."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "The MPC network faithfully observes the lock event and signs a message authorizing the corresponding unlock on the destination chain. This message has a unique identifier `txHash` derived from source chain data."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker, acting as a relayer, calls `unlock` targeting their malicious contract. The `unlock` function is assumed to transfer tokens before marking the tx as used. The attacker's contract receives the funds and immediately re-enters the `unlock` function with the same arguments, passing the `isTxUsed` check and receiving funds a second time before the state is updated."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "An observer verifies that the transaction hash was eventually marked as used, but only after the double-spend occurred, confirming the reentrancy attack was successful."
-        }
-      ]
-    },
-    {
-      "scenario_id": "s13_timeout_manipulation_multichain",
-      "target_invariant": "time_refund_after_timeout",
-      "vulnerability_class": "timeout_manipulation",
-      "confidence": 0.75,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "source",
-          "contract": "MultichainAnyCallV6",
-          "function": "dispatch",
-          "params": {
-            "amount": "633000000000000000000"
-          },
-          "description": "Legitimate deposit"
-        },
-        {
-          "step": 2,
-          "chain": "relay",
-          "action": "delayed",
-          "params": {
-            "delta_blocks": "100"
-          },
-          "description": "Delay relay past timeout boundary"
-        },
-        {
-          "step": 3,
-          "chain": "source",
-          "contract": "MultichainAnyCallV6",
-          "function": "refund",
-          "params": {
-            "nonce": "1"
-          },
-          "description": "Claim refund while relay still pending (race)"
-        },
-        {
-          "step": 4,
-          "chain": "destination",
-          "contract": "MultichainAnyCallV6",
-          "function": "proveAndProcess",
-          "params": {},
-          "description": "Late relay delivery mints despite refund (double spend)"
-        }
-      ],
-      "retrieved_exploits": [
-        "qanxbridge_20220518",
-        "bnbbridge_20221007",
-        "chainswap_20210711"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 633000000000000000000",
-          "description": "Legitimate deposit"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.delayed_count > 0",
-          "description": "Delay relay past timeout boundary"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "Claim refund while relay still pending (race)"
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "replica.processedMessages(messageHash) == true",
-          "description": "Late relay delivery mints despite refund (double spend)"
-        }
-      ]
-    },
-    {
-      "scenario_id": "s14_timeout_manipulation_multichain",
-      "target_invariant": "time_no_refund_if_completed",
-      "vulnerability_class": "timeout_manipulation",
-      "confidence": 0.75,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "source",
-          "contract": "MultichainAnyCallV6",
-          "function": "dispatch",
-          "params": {
-            "amount": "195333000000000000000000"
-          },
-          "description": "Legitimate deposit"
-        },
-        {
-          "step": 2,
-          "chain": "relay",
-          "action": "delayed",
-          "params": {
-            "delta_blocks": "100"
-          },
-          "description": "Delay relay past timeout boundary"
-        },
-        {
-          "step": 3,
-          "chain": "source",
-          "contract": "MultichainAnyCallV6",
-          "function": "refund",
-          "params": {
-            "nonce": "1"
-          },
-          "description": "Claim refund while relay still pending (race)"
-        },
-        {
-          "step": 4,
-          "chain": "destination",
-          "contract": "MultichainAnyCallV6",
-          "function": "proveAndProcess",
-          "params": {},
-          "description": "Late relay delivery mints despite refund (double spend)"
-        }
-      ],
-      "retrieved_exploits": [
-        "bnbbridge_20221007",
-        "anyswap_20210710",
-        "multichain_20230715"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 195333000000000000000000",
-          "description": "Legitimate deposit"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.delayed_count > 0",
-          "description": "Delay relay past timeout boundary"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "Claim refund while relay still pending (race)"
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "replica.processedMessages(messageHash) == true",
-          "description": "Late relay delivery mints despite refund (double spend)"
-        }
-      ]
-    },
-    {
-      "scenario_id": "multichain_refund_theft_01",
-      "target_invariant": "time_refund_to_original_sender",
-      "vulnerability_class": "access_control",
-      "confidence": 0.9,
-      "description": "An attacker front-runs or back-runs a legitimate user's refund request for a timed-out transaction. The refund function on the source chain contract is missing a critical check to verify that `msg.sender` is the original initiator of the lock transaction. This allows the attacker to claim the refund for themselves, stealing the user's funds.",
-      "retrieved_exploits": [
-        "qubit_20220127",
-        "anyswap_20210710"
-      ],
-      "actions": [
-        {
-          "action_id": "a1",
-          "actor": "Victim",
-          "chain": "source",
-          "contract": "MultichainAnyCallV6",
-          "function": "lock",
-          "params": {
-            "token": "0x765277EebeD2376928458695031234567890",
-            "amount": "100000000000000000000",
-            "recipient": "0xVictimOnDest",
-            "toChainID": "10"
-          },
-          "tx_hash": "0x_tx_lock_victim",
-          "description": "A victim initiates a cross-chain transfer by locking 100 WETH. This creates a pending transaction record.",
-          "waypoints": [
-            {
-              "predicate": "source.MultichainAnyCallV6.lockEvents[0x_tx_lock_victim].sender == 'Victim'",
-              "description": "A lock event is recorded with the victim as the sender."
-            },
-            {
-              "predicate": "source.WrappedToken.balanceOf(source.MultichainAnyCallV6) >= 100e18",
-              "description": "The bridge contract's token balance increases by the locked amount."
-            }
-          ],
-          "step": 1
-        },
-        {
-          "action_id": "a2",
-          "actor": "Attacker",
-          "chain": "source",
-          "contract": "MultichainAnyCallV6",
-          "function": "claimRefund",
-          "dependencies": [
-            "a1"
-          ],
-          "params": {
-            "txId": "0x_tx_lock_victim"
-          },
-          "tx_hash": "0x_tx_refund_attacker",
-          "description": "After the transaction timeout period, the attacker calls a hypothetical `claimRefund` function with the victim's transaction ID. The function lacks the `require(msg.sender == lock.sender)` check.",
-          "waypoints": [
-            {
-              "predicate": "source.WrappedToken.balanceOf('Attacker') == 100e18",
-              "description": "The attacker's wallet is credited with the victim's 100 WETH."
-            },
-            {
-              "predicate": "source.MultichainAnyCallV6.lockEvents[0x_tx_lock_victim].status == 'REFUNDED'",
-              "description": "The lock event is marked as refunded, preventing the victim from claiming it."
-            }
-          ],
-          "step": 2
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 100000000000000000000",
-          "description": "A victim initiates a cross-chain transfer by locking 100 WETH. This creates a pending transaction record."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "After the transaction timeout period, the attacker calls a hypothetical `claimRefund` function with the victim's transaction ID. The function lacks the `require(msg.sender == lock.sender)` check."
-        }
-      ]
+     "step": 2,
+     "chain": "destination",
+     "contract": "MultichainAnyCallV6",
+     "function": "handle",
+     "params": {
+      "amount": "2633000000000000000000",
+      "recipient": "0x000000000000000000000000000000000000dEaD"
+     },
+     "description": "Mint tokens against forged proof without legitimate source deposit"
     }
-  ]
+   ],
+   "retrieved_exploits": [
+    "anyswap_20210710",
+    "bridgemutual_20220507",
+    "pnetwork_20210919"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "replica.zero_root_accepted == true",
+     "description": "Submit forged message with zero merkle root (Nomad-style bypass)"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 2633000000000000000000",
+     "description": "Mint tokens against forged proof without legitimate source deposit"
+    }
+   ]
+  },
+  {
+   "scenario_id": "multichain_fee_on_transfer_desync",
+   "target_invariant": "ac_contract_balance_matches_locked_total",
+   "vulnerability_class": "unhandled_token_logic",
+   "confidence": 0.9,
+   "description": "An attacker exploits the bridge's failure to account for fee-on-transfer tokens. By locking a such a token, the bridge's internal accounting (`totalLocked`) is credited with the full amount, while the actual token balance received is lower due to the transfer fee. This creates a deficit in the bridge, allowing the attacker to be credited with more assets on the destination chain than were actually secured in the source chain contract. Repeating this process drains the bridge's liquidity.",
+   "retrieved_exploits": [
+    "thorchain_20210629",
+    "rubic_20221225"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "description": "Attacker calls the `lock` function with a fee-on-transfer token. The bridge contract increments its internal `totalLocked` state by the full `amount`, but the underlying `transferFrom` call results in a smaller amount being deposited into the contract due to the token's built-in fee.",
+     "chain": "source",
+     "actor": "User",
+     "contract": "MultichainAnyCallV6",
+     "function": "lock",
+     "params": {
+      "token": "WrappedToken",
+      "amount": "100000000000000000000",
+      "destinationChainId": 10
+     },
+     "waypoints": [
+      {
+       "waypoint_id": 1,
+       "description": "The contract's internal locked total is now greater than its actual token balance, creating a deficit and violating the invariant.",
+       "verifiable_state_predicates": [
+        "MultichainAnyCallV6.totalLocked[WrappedToken] == 100000000000000000000",
+        "WrappedToken.balanceOf(MultichainAnyCallV6) < 100000000000000000000"
+       ]
+      }
+     ],
+     "step": 1
+    },
+    {
+     "action_id": 2,
+     "description": "The off-chain MPC network observes the `lock` event for the full amount (100,000) and faithfully signs a message to release the full amount on the destination chain, externalizing the deficit created in the previous step.",
+     "chain": "offchain",
+     "actor": "MPC_Signer",
+     "relay_action": "sign_unlock_request",
+     "relay_manipulation_mode": "FAITHFUL",
+     "params": {
+      "observed_event": {
+       "source_tx_hash": "hash_of_action_1",
+       "amount": "100000000000000000000",
+       "recipient": "User"
+      }
+     },
+     "waypoints": [],
+     "step": 2
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 100000000000000000000",
+     "description": "Attacker calls the `lock` function with a fee-on-transfer token. The bridge contract increments its internal `totalLocked` state by the full `amount`, but the underlying `transferFrom` call results in a smaller amount being deposited into the contract due to the token's built-in fee."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "The off-chain MPC network observes the `lock` event for the full amount (100,000) and faithfully signs a message to release the full amount on the destination chain, externalizing the deficit created in the previous step."
+    }
+   ]
+  },
+  {
+   "scenario_id": "MULTICHAIN_REENTRANCY_01",
+   "title": "Re-entrancy in Unlock Function Allows Overdraw via Malicious Token",
+   "description": "The unlock function in the MultichainAnyCallV6 contract is vulnerable to a re-entrancy attack. By using a malicious ERC777-style token that hooks the transfer process, an attacker can call back into the unlock function before the internal accounting (`totalLocked`) is updated. This allows the `require(totalLocked[token] >= amount)` check to pass multiple times within a single transaction, enabling the attacker to withdraw more tokens than they originally locked, thereby draining the contract of other users' funds for that token.",
+   "target_invariant": "ac_no_unlock_overdraw",
+   "vulnerability_class": "reentrancy",
+   "attack_type": "logic_bug",
+   "chain_impact": [
+    "source"
+   ],
+   "confidence": 0.8,
+   "difficulty": "medium",
+   "actions": [
+    {
+     "action_id": 1,
+     "type": "onchain_action",
+     "chain": "source",
+     "actor": "Attacker",
+     "contract": "MultichainAnyCallV6",
+     "function": "lock",
+     "parameters": {
+      "token": "ReentrantToken_Address",
+      "amount": "1000000000000000000000",
+      "toChain": "1"
+     },
+     "description": "Attacker locks 1000 units of a malicious ERC777-style token (`ReentrantToken`) into the bridge. This sets up the initial state for the attack.",
+     "step": 1,
+     "params": {
+      "token": "ReentrantToken_Address",
+      "amount": "1000000000000000000000",
+      "toChain": "1"
+     }
+    },
+    {
+     "action_id": 2,
+     "type": "waypoint",
+     "chain": "source",
+     "predicate": "MultichainAnyCallV6.totalLocked[ReentrantToken_Address] == 1000000000000000000000 && ReentrantToken.balanceOf(MultichainAnyCallV6) == 1000000000000000000000",
+     "description": "The bridge contract's internal accounting for `totalLocked` and its actual token balance both correctly reflect the 1000 tokens locked by the attacker.",
+     "step": 2,
+     "params": {}
+    },
+    {
+     "action_id": 3,
+     "type": "onchain_action",
+     "chain": "source",
+     "actor": "Attacker",
+     "contract": "MultichainAnyCallV6",
+     "function": "unlock",
+     "parameters": {
+      "token": "ReentrantToken_Address",
+      "recipient": "Attacker_Contract_Address",
+      "amount": "1000000000000000000000",
+      "fromChain": "1"
+     },
+     "description": "Attacker initiates the unlock process. The `unlock` function checks `totalLocked` (passes), then calls `ReentrantToken.transfer()`. The token's `tokensToSend` hook triggers, calling back into the `unlock` function before `totalLocked` is decremented.",
+     "step": 3,
+     "params": {
+      "token": "ReentrantToken_Address",
+      "recipient": "Attacker_Contract_Address",
+      "amount": "1000000000000000000000",
+      "fromChain": "1"
+     }
+    },
+    {
+     "action_id": 4,
+     "type": "onchain_action",
+     "chain": "source",
+     "actor": "Attacker_Contract",
+     "contract": "MultichainAnyCallV6",
+     "function": "unlock",
+     "parameters": {
+      "token": "ReentrantToken_Address",
+      "recipient": "Attacker_Contract_Address",
+      "amount": "1000000000000000000000"
+     },
+     "description": "[Re-entrant Call] The malicious token contract calls `unlock` again. The `totalLocked` is still 1000, so the check passes a second time. A second transfer is initiated. This drains another 1000 tokens deposited by other users.",
+     "step": 4,
+     "params": {
+      "token": "ReentrantToken_Address",
+      "recipient": "Attacker_Contract_Address",
+      "amount": "1000000000000000000000"
+     }
+    },
+    {
+     "action_id": 5,
+     "type": "waypoint",
+     "chain": "source",
+     "predicate": "MultichainAnyCallV6.totalLocked[ReentrantToken_Address] < 0 || Attacker_Contract_Address.balanceOf(ReentrantToken_Address) > 1000000000000000000000",
+     "description": "The re-entrant calls complete. The attacker has received 2000 tokens, while only having locked 1000. The `totalLocked` variable has underflowed or is now negative, and the contract is insolvent for this asset.",
+     "step": 5,
+     "params": {}
+    }
+   ],
+   "retrieved_exploits": [
+    "feg_20220520",
+    "creamefinance_20210830"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+     "description": "Attacker locks 1000 units of a malicious ERC777-style token (`ReentrantToken`) into the bridge. This sets up the initial state for the attack."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "The bridge contract's internal accounting for `totalLocked` and its actual token balance both correctly reflect the 1000 tokens locked by the attacker."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "Attacker initiates the unlock process. The `unlock` function checks `totalLocked` (passes), then calls `ReentrantToken.transfer()`. The token's `tokensToSend` hook triggers, calling back into the `unlock` function before `totalLocked` is decremented."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "[Re-entrant Call] The malicious token contract calls `unlock` again. The `totalLocked` is still 1000, so the check passes a second time. A second transfer is initiated. This drains another 1000 tokens deposited by other users."
+    },
+    {
+     "waypoint_id": "w5",
+     "after_step": 5,
+     "predicate": "step_5_executed",
+     "description": "The re-entrant calls complete. The attacker has received 2000 tokens, while only having locked 1000. The `totalLocked` variable has underflowed or is now negative, and the contract is insolvent for this asset."
+    }
+   ]
+  },
+  {
+   "scenario_id": "multichain_mpc_key_compromise_mint_01",
+   "target_invariant": "ac_cross_chain_supply_integrity",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.85,
+   "description": "An attacker compromises the MPC signing key, allowing them to sign arbitrary messages. They use this power to authorize a mint transaction on the destination chain for a large number of wrapped tokens without a corresponding lock event on the source chain. This breaks the 1:1 backing of wrapped assets, allowing the attacker to drain value from the ecosystem by selling the unbacked tokens.",
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "offchain",
+     "actor": "Attacker",
+     "target": "MPC_Signer",
+     "function": "compromise_key",
+     "parameters": {},
+     "description": "The attacker gains control of the private key used by the MPC signing group through off-chain means (e.g., exploiting a vulnerability in the MPC nodes, social engineering). This is the root cause of the attack.",
+     "waypoint": "attacker.has_mpc_private_key == true",
+     "step": 1,
+     "params": {}
+    },
+    {
+     "action_id": 2,
+     "chain": "destination",
+     "actor": "Attacker",
+     "target": "WrappedToken",
+     "function": "mint",
+     "parameters": {
+      "to": "0xAttackerAddress",
+      "amount": "100000000000000000000000000",
+      "mpc_signature": "SIGNATURE_FROM_COMPROMISED_KEY"
+     },
+     "description": "Using the compromised key, the attacker signs a fraudulent message to mint 100 million wrapped tokens to their address. They submit this to the destination chain's contract, which validates the signature as authentic and executes the mint.",
+     "waypoint": "destination.WrappedToken.totalSupply() > initial_total_supply",
+     "step": 2,
+     "params": {
+      "to": "0xAttackerAddress",
+      "amount": "100000000000000000000000000",
+      "mpc_signature": "SIGNATURE_FROM_COMPROMISED_KEY"
+     }
+    },
+    {
+     "action_id": 3,
+     "chain": "source",
+     "actor": "Observer",
+     "target": "MultichainAnyCallV6",
+     "function": "totalLocked",
+     "parameters": {
+      "token": "0xNativeTokenAddress"
+     },
+     "description": "An observer checks the source chain bridge contract and confirms that the total locked amount of the native token has not changed, verifying that the newly minted tokens are unbacked.",
+     "waypoint": "destination.WrappedToken.totalSupply() != source.MultichainAnyCallV6.totalLocked(0xNativeTokenAddress)",
+     "step": 3,
+     "params": {
+      "token": "0xNativeTokenAddress"
+     }
+    }
+   ],
+   "retrieved_exploits": [
+    "anyswap_20210710"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "The attacker gains control of the private key used by the MPC signing group through off-chain means (e.g., exploiting a vulnerability in the MPC nodes, social engineering). This is the root cause of the attack."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "Using the compromised key, the attacker signs a fraudulent message to mint 100 million wrapped tokens to their address. They submit this to the destination chain's contract, which validates the signature as authentic and executes the mint."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "An observer checks the source chain bridge contract and confirms that the total locked amount of the native token has not changed, verifying that the newly minted tokens are unbacked."
+    }
+   ]
+  },
+  {
+   "scenario_id": "multichain_key_compromise_drain_01",
+   "target_invariant": "auth_unlock_by_authorized_mpc",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.95,
+   "retrieved_exploits": [
+    "ronin_20220323",
+    "anyswap_20210710"
+   ],
+   "actions": [
+    {
+     "chain": "source",
+     "actor": "User",
+     "target": "MultichainAnyCallV6",
+     "function": "lock(address,uint256,uint16)",
+     "parameters": {
+      "token": "WrappedToken",
+      "amount": "1000000000000000000000000",
+      "destinationChainID": 66
+     },
+     "description": "A legitimate user locks 1,000,000 WETH, creating a profitable target for the attacker.",
+     "waypoint": "source.MultichainAnyCallV6.totalLocked(WrappedToken) >= 1000000e18",
+     "step": 1,
+     "params": {
+      "token": "WrappedToken",
+      "amount": "1000000000000000000000000",
+      "destinationChainID": 66
+     }
+    },
+    {
+     "chain": "offchain",
+     "actor": "Attacker",
+     "target": "MPC_Signer",
+     "function": "compromise_keys",
+     "parameters": {},
+     "description": "Attacker compromises a sufficient number of MPC signer private keys through an off-chain exploit, gaining the ability to sign messages as an authorized party.",
+     "waypoint": "attacker.controls_keys_for(MPC_Signer)",
+     "step": 2,
+     "params": {}
+    },
+    {
+     "chain": "source",
+     "actor": "Attacker",
+     "target": "MultichainAnyCallV6",
+     "function": "unlock(address,address,uint256,uint16)",
+     "parameters": {
+      "token": "WrappedToken",
+      "recipient": "attacker_address",
+      "amount": "1000000000000000000000000",
+      "fromChainID": 66
+     },
+     "description": "Using the compromised MPC key authority, the attacker calls the unlock function directly. The authorization check passes because the attacker's address is now considered an 'authorized signer', violating the invariant's intent and draining the locked funds.",
+     "waypoint": "source.WrappedToken.balanceOf(attacker_address) >= 1000000e18",
+     "step": 3,
+     "params": {
+      "token": "WrappedToken",
+      "recipient": "attacker_address",
+      "amount": "1000000000000000000000000",
+      "fromChainID": 66
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "A legitimate user locks 1,000,000 WETH, creating a profitable target for the attacker."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker compromises a sufficient number of MPC signer private keys through an off-chain exploit, gaining the ability to sign messages as an authorized party."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Using the compromised MPC key authority, the attacker calls the unlock function directly. The authorization check passes because the attacker's address is now considered an 'authorized signer', violating the invariant's intent and draining the locked funds."
+    }
+   ]
+  },
+  {
+   "scenario_id": "multichain_key_compromise_mint_01",
+   "target_invariant": "auth_mint_requires_valid_signature",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.95,
+   "retrieved_exploits": [
+    "multichain_20230715",
+    "anyswap_20210710",
+    "evodefi_20220607"
+   ],
+   "actions": [
+    {
+     "action_id": 0,
+     "type": "waypoint",
+     "description": "Attacker's initial balance of the wrapped token on the destination chain is zero.",
+     "predicate": {
+      "type": "balance",
+      "params": {
+       "chain": "destination",
+       "actor": "Attacker",
+       "token": "WrappedToken",
+       "expected_balance": "0"
+      }
+     },
+     "step": 1,
+     "chain": "destination",
+     "params": {}
+    },
+    {
+     "action_id": 1,
+     "type": "offchain",
+     "chain": "offchain",
+     "actor": "Attacker",
+     "action": "MPC_Signer.sign_payload",
+     "params": {
+      "payload_hash": "keccak256(abi.encode(1000000e18, Attacker.address, 0xdeadbeef...))",
+      "key": "compromised_mpc_key"
+     },
+     "description": "Attacker, having compromised the MPC signing key, signs a payload to mint 1,000,000 tokens to their own address. There is no corresponding source chain transaction.",
+     "step": 2
+    },
+    {
+     "action_id": 2,
+     "type": "onchain",
+     "chain": "destination",
+     "contract": "DestRouter",
+     "function": "anySwapOut",
+     "params": {
+      "tx_payload": "0x... (encoded amount, recipient, sourceTxId)",
+      "signature": "signature_from_action_1"
+     },
+     "description": "Attacker calls the destination router with the malicious payload and the valid signature obtained from the compromised key. This function is expected to call WrappedToken.mint after verifying the signature.",
+     "step": 3
+    },
+    {
+     "action_id": 3,
+     "type": "waypoint",
+     "description": "Invariant violated. Attacker has minted 1,000,000 unbacked tokens, as the signature was cryptographically valid.",
+     "predicate": {
+      "type": "balance",
+      "params": {
+       "chain": "destination",
+       "actor": "Attacker",
+       "token": "WrappedToken",
+       "expected_balance": "1000000000000000000000000"
+      }
+     },
+     "step": 4,
+     "chain": "destination",
+     "params": {}
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker's initial balance of the wrapped token on the destination chain is zero."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker, having compromised the MPC signing key, signs a payload to mint 1,000,000 tokens to their own address. There is no corresponding source chain transaction."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker calls the destination router with the malicious payload and the valid signature obtained from the compromised key. This function is expected to call WrappedToken.mint after verifying the signature."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Invariant violated. Attacker has minted 1,000,000 unbacked tokens, as the signature was cryptographically valid."
+    }
+   ]
+  },
+  {
+   "scenario_id": "multichain_recipient_redirect_01",
+   "scenario_name": "Multichain Recipient Redirect via Missing Validation",
+   "target_invariant": "auth_recipient_unchanged",
+   "vulnerability_class": "improper_input_validation",
+   "confidence": 1.0,
+   "description": "This scenario models a logic flaw inspired by the July 2021 Multichain exploit. A malicious relayer observes a legitimate lock transaction and its corresponding source transaction hash. The relayer then calls the destination chain's unlock function directly, providing the valid source transaction hash to pass the replay protection, but substituting their own address as the recipient. The vulnerability lies in the contract's failure to validate that the recipient provided in the call matches the recipient authorized by the MPC network for that specific source transaction, thus violating the 'auth_recipient_unchanged' invariant.",
+   "retrieved_exploits": [
+    "chainswap_20210711"
+   ],
+   "actions": [
+    {
+     "action_id": "lock_funds",
+     "actor": "User",
+     "chain": "source",
+     "target": "MultichainAnyCallV6",
+     "function": "lock(address,uint256,uint16)",
+     "params": {
+      "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "amount": "1000000000000",
+      "toChainID": "137"
+     },
+     "tx_hash": "0xlegit_lock_tx_hash_on_source_chain_000000000000000000000000000",
+     "description": "A legitimate user ('Alice') locks 1,000,000 USDC on the source chain (e.g., Ethereum), intending to receive it on the destination chain (e.g., Polygon). This action generates a unique source transaction hash.",
+     "waypoint": {
+      "predicate": "event_emitted",
+      "params": {
+       "contract": "MultichainAnyCallV6",
+       "name": "LogLock",
+       "args": {
+        "recipient": "Alice_Dest_Addr",
+        "amount": "1000000000000"
+       }
+      }
+     },
+     "step": 1
+    },
+    {
+     "action_id": "redirect_unlock",
+     "actor": "Attacker",
+     "chain": "destination",
+     "target": "MultichainAnyCallV6",
+     "function": "unlock(address,address,uint256,uint16)",
+     "params": {
+      "token": "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174",
+      "recipient": "Attacker_Addr",
+      "amount": "1000000000000",
+      "fromChainID": "1"
+     },
+     "tx_hash": "0xattack_unlock_tx_hash_on_dest_chain_00000000000000000000000000",
+     "description": "An attacker, acting as a malicious relayer, calls the `unlock` function. They use the amount from Alice's transaction and provide a valid `fromChainID`. Crucially, they specify their own address as the `recipient`. The vulnerable contract authenticates the transfer based on an implicit link to the source transaction (e.g., by checking for a valid, unused MPC-signed message in its state), but fails to enforce that the `recipient` in the call matches the recipient in the authorized message.",
+     "waypoint": {
+      "predicate": "balance_of",
+      "params": {
+       "token": "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174",
+       "account": "Attacker_Addr",
+       "op": "ge",
+       "value": "1000000000000"
+      }
+     },
+     "step": 2
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "A legitimate user ('Alice') locks 1,000,000 USDC on the source chain (e.g., Ethereum), intending to receive it on the destination chain (e.g., Polygon). This action generates a unique source transaction hash."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "An attacker, acting as a malicious relayer, calls the `unlock` function. They use the amount from Alice's transaction and provide a valid `fromChainID`. Crucially, they specify their own address as the `recipient`. The vulnerable contract authenticates the transfer based on an implicit link to the source transaction (e.g., by checking for a valid, unused MPC-signed message in its state), but fails to enforce that the `recipient` in the call matches the recipient in the authorized message."
+    }
+   ]
+  },
+  {
+   "scenario_id": "multichain_unsigned_amount_param_replay",
+   "target_invariant": "auth_amount_unchanged",
+   "vulnerability_class": "improper_signature_verification",
+   "confidence": 0.8,
+   "description": "An attacker exploits a flaw in the MPC signing process where the transaction amount is not included in the signed payload. This allows the attacker to obtain a valid signature for a small, legitimate transaction and then replay it in a new transaction with a massively inflated amount, draining the bridge's liquidity pool.",
+   "actions": [
+    {
+     "chain": "source",
+     "target": "User",
+     "function": "anySwapOut",
+     "params": {
+      "token": "node_id:WrappedToken",
+      "amount": "1",
+      "to": "node_id:User"
+     },
+     "description": "Attacker initiates a legitimate, small-value cross-chain transfer (1 wei of WrappedToken) to their own address on the destination chain. This is a prerequisite to obtain a valid, signed message from the MPC network.",
+     "waypoint": {
+      "predicate": "source.MultichainAnyCallV6.totalLocked(WrappedToken) >= 1"
+     },
+     "step": 1
+    },
+    {
+     "chain": "offchain",
+     "target": "MPC_Signer",
+     "function": "sign_message",
+     "params": {
+      "payload_to_sign": "{'recipient': 'node_id:User', 'nonce': 'source_tx_hash_from_step_1'}"
+     },
+     "description": "The MPC network observes the lock and generates a signature. Due to a vulnerability, the signed payload hash omits the 'amount', including only the recipient and a nonce. The attacker intercepts this signature for later use.",
+     "waypoint": {
+      "predicate": "attacker.state.captured_signature != null"
+     },
+     "step": 2
+    },
+    {
+     "chain": "source",
+     "target": "MultichainAnyCallV6",
+     "function": "unlock",
+     "params": {
+      "token": "node_id:WrappedToken",
+      "recipient": "node_id:User",
+      "amount": "1000000000000000000000000",
+      "signature": "captured_signature_from_step_2"
+     },
+     "description": "Attacker calls the unlock function, providing the captured signature. They substitute the original amount (1 wei) with a massive amount (1,000,000 tokens). The contract verifies the signature against the recipient and nonce, which succeeds, but does not verify the amount as it was not part of the signed data.",
+     "waypoint": {
+      "predicate": "source.WrappedToken.balanceOf(User) > 1000000000000000000"
+     },
+     "step": 3
+    }
+   ],
+   "retrieved_exploits": [
+    "anyswap_20210710"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker initiates a legitimate, small-value cross-chain transfer (1 wei of WrappedToken) to their own address on the destination chain. This is a prerequisite to obtain a valid, signed message from the MPC network."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "The MPC network observes the lock and generates a signature. Due to a vulnerability, the signed payload hash omits the 'amount', including only the recipient and a nonce. The attacker intercepts this signature for later use."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "Attacker calls the unlock function, providing the captured signature. They substitute the original amount (1 wei) with a massive amount (1,000,000 tokens). The contract verifies the signature against the recipient and nonce, which succeeds, but does not verify the amount as it was not part of the signed data."
+    }
+   ]
+  },
+  {
+   "scenario_id": "s9_signature_forgery_multichain",
+   "target_invariant": "auth_mint_has_corresponding_lock",
+   "vulnerability_class": "signature_forgery",
+   "confidence": 0.75,
+   "actions": [
+    {
+     "step": 1,
+     "chain": "relay",
+     "action": "tamper",
+     "params": {
+      "field": "signatures",
+      "value": "0xforged"
+     },
+     "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+    },
+    {
+     "step": 2,
+     "chain": "destination",
+     "contract": "MultichainAnyCallV6",
+     "function": "verifyAndExecute",
+     "params": {
+      "amount": "42000000000000000000000"
+     },
+     "description": "Submit forged signature bundle to destination"
+    }
+   ],
+   "retrieved_exploits": [
+    "multichain_20230715",
+    "anyswap_20210710",
+    "socket_20240116"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "relay.pendingMessage.amount != sourceRouter.deposits(nonce).amount",
+     "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 42000000000000000000000",
+     "description": "Submit forged signature bundle to destination"
+    }
+   ]
+  },
+  {
+   "scenario_id": "multichain_key_compromise_replay_across_chains",
+   "target_invariant": "uniq_source_tx_hash_consumed_once",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.8,
+   "description": "An attacker, having compromised the MPC signing keys, exploits a weakness in the uniqueness check. After a legitimate lock on a source chain is used for a mint, the attacker generates a second, valid signature for the same source transaction hash but claims it originated from a different, unused source chain ID. The destination contract's uniqueness check, `isTxHashUsed[sourceChainId][sourceTxHash]`, is namespaced by `sourceChainId` and thus fails to detect the replay, allowing a double mint from a single deposit.",
+   "retrieved_exploits": [
+    "multichain_20230715"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "source",
+     "node_id": "MultichainAnyCallV6",
+     "function": "lock",
+     "parameters": {
+      "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "amount": "1000000000",
+      "toChainID": 137
+     },
+     "description": "A legitimate user locks 1,000 USDC on the source chain (chain ID 1) to bridge to the destination chain (chain ID 137). This creates a source transaction with a unique hash, `source_tx_hash_A`.",
+     "waypoint": {
+      "type": "predicate",
+      "value": "source.MultichainAnyCallV6.totalLocked('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48') >= 1000000000"
+     },
+     "step": 1,
+     "params": {
+      "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "amount": "1000000000",
+      "toChainID": 137
+     }
+    },
+    {
+     "action_id": 2,
+     "chain": "offchain",
+     "node_id": "MPC_Signer",
+     "function": "sign_mint_request",
+     "parameters": {
+      "sourceChainId": 1,
+      "sourceTxHash": "source_tx_hash_A",
+      "amount": "1000000000",
+      "recipient": "attacker_address",
+      "destChainId": 137,
+      "manipulation_mode": "faithful"
+     },
+     "description": "The compromised MPC nodes observe the lock and generate a valid signature for the mint on the destination chain, referencing the correct source chain ID (1).",
+     "waypoint": {
+      "type": "predicate",
+      "value": "signature_1_is_valid_for_payload(sourceChainId: 1, sourceTxHash: 'source_tx_hash_A')"
+     },
+     "step": 2,
+     "params": {
+      "sourceChainId": 1,
+      "sourceTxHash": "source_tx_hash_A",
+      "amount": "1000000000",
+      "recipient": "attacker_address",
+      "destChainId": 137,
+      "manipulation_mode": "faithful"
+     }
+    },
+    {
+     "action_id": 3,
+     "chain": "destination",
+     "node_id": "WrappedToken",
+     "function": "mint",
+     "parameters": {
+      "payload": "{sourceChainId: 1, sourceTxHash: 'source_tx_hash_A', ...}",
+      "signature": "signature_1"
+     },
+     "description": "Attacker submits the first valid signature to the destination contract. 1,000 wrapped USDC are minted. The contract marks the transaction hash from source chain 1 as used.",
+     "waypoint": {
+      "type": "predicate",
+      "value": "destination.WrappedToken.isTxHashUsed(1, 'source_tx_hash_A') == true"
+     },
+     "step": 3,
+     "params": {
+      "payload": "{sourceChainId: 1, sourceTxHash: 'source_tx_hash_A', ...}",
+      "signature": "signature_1"
+     }
+    },
+    {
+     "action_id": 4,
+     "chain": "offchain",
+     "node_id": "MPC_Signer",
+     "function": "sign_mint_request",
+     "parameters": {
+      "sourceChainId": 10,
+      "sourceTxHash": "source_tx_hash_A",
+      "amount": "1000000000",
+      "recipient": "attacker_address",
+      "destChainId": 137,
+      "manipulation_mode": "tampered"
+     },
+     "description": "Attacker uses the compromised MPC keys to sign a new message for the same `source_tx_hash_A`, but fraudulently claims it originated from a different chain (e.g., chain ID 10).",
+     "waypoint": {
+      "type": "predicate",
+      "value": "signature_2_is_valid_for_payload(sourceChainId: 10, sourceTxHash: 'source_tx_hash_A')"
+     },
+     "step": 4,
+     "params": {
+      "sourceChainId": 10,
+      "sourceTxHash": "source_tx_hash_A",
+      "amount": "1000000000",
+      "recipient": "attacker_address",
+      "destChainId": 137,
+      "manipulation_mode": "tampered"
+     }
+    },
+    {
+     "action_id": 5,
+     "chain": "destination",
+     "node_id": "WrappedToken",
+     "function": "mint",
+     "parameters": {
+      "payload": "{sourceChainId: 10, sourceTxHash: 'source_tx_hash_A', ...}",
+      "signature": "signature_2"
+     },
+     "description": "Attacker submits the second fraudulent signature. The signature is valid. The contract checks `isTxHashUsed[10][source_tx_hash_A]`, which is `false`. A second 1,000 USDC are minted, violating the uniqueness invariant.",
+     "waypoint": {
+      "type": "predicate",
+      "value": "destination.WrappedToken.balanceOf('attacker_address') == 2000000000"
+     },
+     "step": 5,
+     "params": {
+      "payload": "{sourceChainId: 10, sourceTxHash: 'source_tx_hash_A', ...}",
+      "signature": "signature_2"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+     "description": "A legitimate user locks 1,000 USDC on the source chain (chain ID 1) to bridge to the destination chain (chain ID 137). This creates a source transaction with a unique hash, `source_tx_hash_A`."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "The compromised MPC nodes observe the lock and generate a valid signature for the mint on the destination chain, referencing the correct source chain ID (1)."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "Attacker submits the first valid signature to the destination contract. 1,000 wrapped USDC are minted. The contract marks the transaction hash from source chain 1 as used."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Attacker uses the compromised MPC keys to sign a new message for the same `source_tx_hash_A`, but fraudulently claims it originated from a different chain (e.g., chain ID 10)."
+    },
+    {
+     "waypoint_id": "w5",
+     "after_step": 5,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "Attacker submits the second fraudulent signature. The signature is valid. The contract checks `isTxHashUsed[10][source_tx_hash_A]`, which is `false`. A second 1,000 USDC are minted, violating the uniqueness invariant."
+    }
+   ]
+  },
+  {
+   "scenario_id": "multichain_chainid_replay_double_unlock",
+   "target_invariant": "uniq_burn_tx_hash_consumed_once",
+   "vulnerability_class": "logic_error",
+   "confidence": 0.8,
+   "description": "An attacker with compromised MPC keys can bypass the uniqueness check for burn transactions by replaying a single burn hash across different destination chain IDs. The contract's uniqueness check is scoped per-chain (`isTxHashUsed[destChainId][burnTxHash]`), allowing a burn from one chain to be claimed multiple times by providing different `destChainId` parameters in subsequent, attacker-signed unlock calls. This results in a double-spend from the bridge's locked assets.",
+   "retrieved_exploits": [
+    "multichain_20230715"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "action_type": "actor_compromise",
+     "chain": "offchain",
+     "actor": "MPC_Signer",
+     "description": "Attacker compromises the MPC signing infrastructure, gaining the ability to generate valid signatures for arbitrary messages.",
+     "waypoint": {
+      "name": "MPC keys compromised",
+      "predicate": {
+       "type": "actor_state",
+       "actor": "Attacker",
+       "state": "can_sign_as_mpc == true"
+      }
+     },
+     "step": 1,
+     "params": {}
+    },
+    {
+     "action_id": 2,
+     "action_type": "contract_call",
+     "chain": "destination",
+     "contract": "WrappedToken",
+     "function": "burn",
+     "params": {
+      "account": "User",
+      "amount": "1000000000000000000"
+     },
+     "description": "Attacker burns 1 token on destination chain 10 to generate a legitimate transaction hash `burn_tx_hash_01`.",
+     "waypoint": {
+      "name": "Legitimate burn event exists",
+      "predicate": {
+       "type": "event_emitted",
+       "contract": "WrappedToken",
+       "event": "Burn",
+       "params": {
+        "tx_hash": "burn_tx_hash_01"
+       }
+      }
+     },
+     "step": 2
+    },
+    {
+     "action_id": 3,
+     "action_type": "contract_call",
+     "chain": "source",
+     "contract": "MultichainAnyCallV6",
+     "function": "unlock",
+     "params": {
+      "token": "WrappedToken",
+      "recipient": "User",
+      "amount": "1000000000000000000",
+      "destChainId": 10,
+      "burnTxHash": "burn_tx_hash_01",
+      "mpc_signature": "signature_A"
+     },
+     "description": "Attacker uses compromised keys to sign and execute the first unlock, correctly referencing the burn hash and original chain ID (10).",
+     "waypoint": {
+      "name": "First unlock successful",
+      "predicate": {
+       "type": "contract_state",
+       "chain": "source",
+       "contract": "MultichainAnyCallV6",
+       "expression": "isTxHashUsed[10][\"burn_tx_hash_01\"] == true"
+      }
+     },
+     "step": 3
+    },
+    {
+     "action_id": 4,
+     "action_type": "contract_call",
+     "chain": "source",
+     "contract": "MultichainAnyCallV6",
+     "function": "unlock",
+     "params": {
+      "token": "WrappedToken",
+      "recipient": "User",
+      "amount": "1000000000000000000",
+      "destChainId": 20,
+      "burnTxHash": "burn_tx_hash_01",
+      "mpc_signature": "signature_B"
+     },
+     "description": "Attacker re-signs and executes a second unlock with the SAME burn hash but a DIFFERENT, fake destination chain ID (20), bypassing the per-chain uniqueness check.",
+     "waypoint": {
+      "name": "Double spend achieved",
+      "predicate": {
+       "type": "and",
+       "predicates": [
+        {
+         "type": "contract_state",
+         "chain": "source",
+         "contract": "MultichainAnyCallV6",
+         "expression": "isTxHashUsed[20][\"burn_tx_hash_01\"] == true"
+        },
+        {
+         "type": "token_balance",
+         "chain": "source",
+         "token": "WrappedToken",
+         "holder": "User",
+         "expression": "balance >= initial_balance + 2000000000000000000"
+        }
+       ]
+      }
+     },
+     "step": 4
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker compromises the MPC signing infrastructure, gaining the ability to generate valid signatures for arbitrary messages."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker burns 1 token on destination chain 10 to generate a legitimate transaction hash `burn_tx_hash_01`."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "Attacker uses compromised keys to sign and execute the first unlock, correctly referencing the burn hash and original chain ID (10)."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "Attacker re-signs and executes a second unlock with the SAME burn hash but a DIFFERENT, fake destination chain ID (20), bypassing the per-chain uniqueness check."
+    }
+   ]
+  },
+  {
+   "scenario_id": "multichain_reentrancy_replay_01",
+   "target_invariant": "uniq_mark_hash_as_used",
+   "vulnerability_class": "reentrancy",
+   "confidence": 0.8,
+   "retrieved_exploits": [
+    "synapse_20211109",
+    "thorchain_20210629",
+    "thorchain_1_xscope"
+   ],
+   "actions": [
+    {
+     "step": 1,
+     "chain": "source",
+     "actor": "User",
+     "contract": "MultichainAnyCallV6",
+     "function": "lock",
+     "params": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "100000000000000000000",
+      "destChainId": "137"
+     },
+     "description": "Attacker locks 100 WETH on the source chain, with the intent to receive funds on the destination chain via a malicious contract they control.",
+     "waypoint": {
+      "predicate": "source.MultichainAnyCallV6.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) >= 100e18"
+     }
+    },
+    {
+     "step": 2,
+     "chain": "offchain",
+     "actor": "MPC_Signer",
+     "action": "sign_transaction",
+     "relay_manipulation": "faithful",
+     "params": {
+      "sourceTxHash": "hash_of_step_1_tx",
+      "recipient": "attacker_contract_address",
+      "amount": "100000000000000000000",
+      "token": "dest_wrapped_token_address",
+      "sourceChainId": "1",
+      "destChainId": "137"
+     },
+     "description": "The MPC network faithfully observes the lock event and signs a message authorizing the corresponding unlock on the destination chain. This message has a unique identifier `txHash` derived from source chain data.",
+     "waypoint": {
+      "predicate": "offchain.MPC_Signer.hasSigned(hash_of_step_1_tx) == true"
+     }
+    },
+    {
+     "step": 3,
+     "chain": "destination",
+     "actor": "User",
+     "contract": "MultichainAnyCallV6",
+     "function": "unlock",
+     "params": {
+      "token": "dest_wrapped_token_address",
+      "recipient": "attacker_contract_address",
+      "amount": "100000000000000000000",
+      "sourceChainId": "1",
+      "mpcProof": "signed_message_from_step_2"
+     },
+     "description": "Attacker, acting as a relayer, calls `unlock` targeting their malicious contract. The `unlock` function is assumed to transfer tokens before marking the tx as used. The attacker's contract receives the funds and immediately re-enters the `unlock` function with the same arguments, passing the `isTxUsed` check and receiving funds a second time before the state is updated.",
+     "waypoint": {
+      "predicate": "destination.WrappedToken.balanceOf(attacker_contract_address) == 200e18"
+     }
+    },
+    {
+     "step": 4,
+     "chain": "destination",
+     "actor": "User",
+     "contract": "MultichainAnyCallV6",
+     "function": "isTxHashUsed",
+     "params": {
+      "txHash": "hash_of_step_1_tx",
+      "chainId": "1"
+     },
+     "description": "An observer verifies that the transaction hash was eventually marked as used, but only after the double-spend occurred, confirming the reentrancy attack was successful.",
+     "waypoint": {
+      "predicate": "destination.MultichainAnyCallV6.isTxHashUsed(1, hash_of_step_1_tx) == true"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 100000000000000000000",
+     "description": "Attacker locks 100 WETH on the source chain, with the intent to receive funds on the destination chain via a malicious contract they control."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "The MPC network faithfully observes the lock event and signs a message authorizing the corresponding unlock on the destination chain. This message has a unique identifier `txHash` derived from source chain data."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker, acting as a relayer, calls `unlock` targeting their malicious contract. The `unlock` function is assumed to transfer tokens before marking the tx as used. The attacker's contract receives the funds and immediately re-enters the `unlock` function with the same arguments, passing the `isTxUsed` check and receiving funds a second time before the state is updated."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "An observer verifies that the transaction hash was eventually marked as used, but only after the double-spend occurred, confirming the reentrancy attack was successful."
+    }
+   ]
+  },
+  {
+   "scenario_id": "s13_timeout_manipulation_multichain",
+   "target_invariant": "time_refund_after_timeout",
+   "vulnerability_class": "timeout_manipulation",
+   "confidence": 0.75,
+   "actions": [
+    {
+     "step": 1,
+     "chain": "source",
+     "contract": "MultichainAnyCallV6",
+     "function": "dispatch",
+     "params": {
+      "amount": "633000000000000000000"
+     },
+     "description": "Legitimate deposit"
+    },
+    {
+     "step": 2,
+     "chain": "relay",
+     "action": "delayed",
+     "params": {
+      "delta_blocks": "100"
+     },
+     "description": "Delay relay past timeout boundary"
+    },
+    {
+     "step": 3,
+     "chain": "source",
+     "contract": "MultichainAnyCallV6",
+     "function": "refund",
+     "params": {
+      "nonce": "1"
+     },
+     "description": "Claim refund while relay still pending (race)"
+    },
+    {
+     "step": 4,
+     "chain": "destination",
+     "contract": "MultichainAnyCallV6",
+     "function": "proveAndProcess",
+     "params": {},
+     "description": "Late relay delivery mints despite refund (double spend)"
+    }
+   ],
+   "retrieved_exploits": [
+    "qanxbridge_20220518",
+    "bnbbridge_20221007",
+    "chainswap_20210711"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 633000000000000000000",
+     "description": "Legitimate deposit"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "relay.delayed_count > 0",
+     "description": "Delay relay past timeout boundary"
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "Claim refund while relay still pending (race)"
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "replica.processedMessages(messageHash) == true",
+     "description": "Late relay delivery mints despite refund (double spend)"
+    }
+   ]
+  },
+  {
+   "scenario_id": "s14_timeout_manipulation_multichain",
+   "target_invariant": "time_no_refund_if_completed",
+   "vulnerability_class": "timeout_manipulation",
+   "confidence": 0.75,
+   "actions": [
+    {
+     "step": 1,
+     "chain": "source",
+     "contract": "MultichainAnyCallV6",
+     "function": "dispatch",
+     "params": {
+      "amount": "195333000000000000000000"
+     },
+     "description": "Legitimate deposit"
+    },
+    {
+     "step": 2,
+     "chain": "relay",
+     "action": "delayed",
+     "params": {
+      "delta_blocks": "100"
+     },
+     "description": "Delay relay past timeout boundary"
+    },
+    {
+     "step": 3,
+     "chain": "source",
+     "contract": "MultichainAnyCallV6",
+     "function": "refund",
+     "params": {
+      "nonce": "1"
+     },
+     "description": "Claim refund while relay still pending (race)"
+    },
+    {
+     "step": 4,
+     "chain": "destination",
+     "contract": "MultichainAnyCallV6",
+     "function": "proveAndProcess",
+     "params": {},
+     "description": "Late relay delivery mints despite refund (double spend)"
+    }
+   ],
+   "retrieved_exploits": [
+    "bnbbridge_20221007",
+    "anyswap_20210710",
+    "multichain_20230715"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 195333000000000000000000",
+     "description": "Legitimate deposit"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "relay.delayed_count > 0",
+     "description": "Delay relay past timeout boundary"
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "Claim refund while relay still pending (race)"
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "replica.processedMessages(messageHash) == true",
+     "description": "Late relay delivery mints despite refund (double spend)"
+    }
+   ]
+  },
+  {
+   "scenario_id": "multichain_refund_theft_01",
+   "target_invariant": "time_refund_to_original_sender",
+   "vulnerability_class": "access_control",
+   "confidence": 0.9,
+   "description": "An attacker front-runs or back-runs a legitimate user's refund request for a timed-out transaction. The refund function on the source chain contract is missing a critical check to verify that `msg.sender` is the original initiator of the lock transaction. This allows the attacker to claim the refund for themselves, stealing the user's funds.",
+   "retrieved_exploits": [
+    "qubit_20220127",
+    "anyswap_20210710"
+   ],
+   "actions": [
+    {
+     "action_id": "a1",
+     "actor": "Victim",
+     "chain": "source",
+     "contract": "MultichainAnyCallV6",
+     "function": "lock",
+     "params": {
+      "token": "0x765277EebeD2376928458695031234567890",
+      "amount": "100000000000000000000",
+      "recipient": "0xVictimOnDest",
+      "toChainID": "10"
+     },
+     "tx_hash": "0x_tx_lock_victim",
+     "description": "A victim initiates a cross-chain transfer by locking 100 WETH. This creates a pending transaction record.",
+     "waypoints": [
+      {
+       "predicate": "source.MultichainAnyCallV6.lockEvents[0x_tx_lock_victim].sender == 'Victim'",
+       "description": "A lock event is recorded with the victim as the sender."
+      },
+      {
+       "predicate": "source.WrappedToken.balanceOf(source.MultichainAnyCallV6) >= 100e18",
+       "description": "The bridge contract's token balance increases by the locked amount."
+      }
+     ],
+     "step": 1
+    },
+    {
+     "action_id": "a2",
+     "actor": "Attacker",
+     "chain": "source",
+     "contract": "MultichainAnyCallV6",
+     "function": "claimRefund",
+     "dependencies": [
+      "a1"
+     ],
+     "params": {
+      "txId": "0x_tx_lock_victim"
+     },
+     "tx_hash": "0x_tx_refund_attacker",
+     "description": "After the transaction timeout period, the attacker calls a hypothetical `claimRefund` function with the victim's transaction ID. The function lacks the `require(msg.sender == lock.sender)` check.",
+     "waypoints": [
+      {
+       "predicate": "source.WrappedToken.balanceOf('Attacker') == 100e18",
+       "description": "The attacker's wallet is credited with the victim's 100 WETH."
+      },
+      {
+       "predicate": "source.MultichainAnyCallV6.lockEvents[0x_tx_lock_victim].status == 'REFUNDED'",
+       "description": "The lock event is marked as refunded, preventing the victim from claiming it."
+      }
+     ],
+     "step": 2
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 100000000000000000000",
+     "description": "A victim initiates a cross-chain transfer by locking 100 WETH. This creates a pending transaction record."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "After the transaction timeout period, the attacker calls a hypothetical `claimRefund` function with the victim's transaction ID. The function lacks the `require(msg.sender == lock.sender)` check."
+    }
+   ]
+  }
+ ]
 }
