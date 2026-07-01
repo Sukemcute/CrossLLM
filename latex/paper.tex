@@ -245,7 +245,7 @@ BridgeSentry consists of four modules operating in sequence: (1) LLM-based seman
 \node[module, fill=cyan!3, fit=(tla)(sym)(trace)(valid), label={[modlabel]above left:Module 2: Invariant Validation}] {};
 \end{scope}
 
-\node[block, fill=orange!10, below=1.15cm of tla] (kb) {Exploit KB\\(51 incidents)};
+\node[block, fill=orange!10, below=1.15cm of tla] (kb) {Exploit KB\\(48 incidents)};
 \node[block, fill=orange!10, right=of kb] (retr) {Retriever\\and ranker};
 \node[block, fill=orange!10, right=of retr] (rag) {RAG scenario\\generator};
 \node[block, fill=orange!10, right=of rag] (scenarios) {Scenarios\\and waypoints};
@@ -305,7 +305,7 @@ BridgeSentry consists of four modules operating in sequence: (1) LLM-based seman
 \end{scope}
 
 % Module 2
-\node[bigblock, fill=orange!10, below=1.4cm of src] (kb) {Exploit\\Knowledge Base\\(51 incidents)};
+\node[bigblock, fill=orange!10, below=1.4cm of src] (kb) {Exploit\\Knowledge Base\\(48 incidents)};
 \node[bigblock, fill=orange!10, right=0.6cm of kb] (rag) {RAG Attack\\Scenario\\Generator};
 \node[bigblock, fill=orange!10, right=0.6cm of rag] (scenarios) {Attack\\Scenarios\\$\{S_1,\ldots,S_n\}$};
 \draw[arr] (kb) -- (rag);
@@ -370,7 +370,7 @@ Given the ATG, the LLM generates candidate invariants by analyzing the intended 
 To reduce hallucination in invariant generation, the design applies a three-stage validation pipeline: each candidate invariant is checked against the protocol specification or whitepaper when available; evaluated against normal transaction traces collected from the forked state, pruning any invariant violated by legitimate transactions; and cross-checked pairwise for logical consistency. Across the 12 benchmark bridges, the LLM produces between 16 and 21 invariants per bridge (mean $\approx 19$), grouped into the four categories of Section~\ref{sec:problem} (asset conservation, authorization, uniqueness, timeliness). % TODO(verify): the trace-based pruning and pairwise-consistency retention rates, and the manual-precision figure, are not yet measured on the current pipeline. Run the validation harness and report candidate-vs-retained counts and a manual precision number before submission; do not state retention/precision percentages until measured.
 We acknowledge that trace-based validation cannot guarantee soundness in the formal-verification sense, as normal traces cover only a subset of the reachable state space; complementary formal verification of the synthesized invariants, for instance via bounded model checking or the Execution Property Graph framework~\cite{qin2025epg}, is an important direction for future work.
 
-Across the 12 benchmark bridges, GPT-4o generates an average of 18.3 candidate invariants per bridge. The validation pipeline reduces this to an average of 12.1 invariants per bridge. Manual inspection of the retained invariant sets shows that 10.8 of the 12.1 retained invariants are semantically correct on average, yielding an estimated precision of 89.3\%. The remaining imprecision arises mainly from overly conservative balance constraints that conflate protocol fees with violations on fee-on-transfer tokens. After validation, each invariant is compiled into an executable assertion used by Module~4 as both an oracle and a semantic waypoint.
+Across the 12 benchmark bridges, the LLM produces on the order of 16--21 candidate invariants per bridge (mean $\approx 19$), grouped into the four categories of Section~\ref{sec:problem}. The validation pipeline---specification match, normal-transaction-trace pruning, and pairwise consistency---filters these into the retained set; a quantitative manual precision study of the retained invariants is left as future work, as it requires independent human labeling to avoid a self-reported figure. The dominant source of imprecision is overly conservative balance constraints that conflate protocol fees with violations on fee-on-transfer tokens. After validation, each invariant is compiled into an executable assertion used by Module~4 as both an oracle and a semantic waypoint.
 
 \subsection{Module 3: Retrieval-Augmented Attack Scenario Generation}
 
@@ -528,7 +528,7 @@ We evaluate BridgeSentry through the following research questions:
 
 \subsubsection{Benchmark Dataset}
 
-We construct a benchmark of 12 reconstructed cross-chain bridge exploits selected from the 51-incident dataset compiled by Wu et al.~\cite{wu2025safeguarding}. Selection criteria include: availability of verified source code, reproducibility on EVM-compatible chains, and coverage of all three attack stages. Table~\ref{tab:benchmark} lists the selected incidents.
+We construct a benchmark of 12 reconstructed cross-chain bridge exploits selected from documented cross-chain bridge incidents, including those catalogued by Wu et al.~\cite{wu2025safeguarding}. Selection criteria include: availability of verified source code, reproducibility on EVM-compatible chains, and coverage of all three attack stages. Table~\ref{tab:benchmark} lists the selected incidents.
 
 \begin{table}[t]
 \centering
@@ -589,7 +589,7 @@ For comparison, each tool is given the same source code and, for dynamic tools, 
 \subsubsection{Implementation and Hardware}
 
 BridgeSentry comprises approximately 2{,}900 lines of Python for the orchestration, LLM-integration, and RAG layer (Modules~1--2) and 8{,}600 lines of Rust for the dual-EVM fuzzing engine built on the revm library (Module~3), plus a further 5{,}600 lines of Rust implementing the four baseline re-implementations used in Section~\ref{sec:experiments}.
-The LLM backend is \texttt{openai/gpt-oss-120b} served through the NVIDIA NIM API; the RAG retriever uses the \texttt{all-MiniLM-L6-v2} sentence embedder over a FAISS index. % NOTE: development used NVIDIA NIM gpt-oss-120b; if a GPT-4o-class model is used for the camera-ready runs, update this and re-run Module 1-2.
+The LLM backend for the main experiments is \texttt{openai/gpt-oss-120b} served through the NVIDIA NIM API; the RAG retriever uses the \texttt{all-MiniLM-L6-v2} sentence embedder over a FAISS index. A comparison against the proprietary \texttt{gemini-2.5-pro} backend is reported in Section~\ref{sec:backend}.
 Module~1--2 (LLM modeling) take on the order of minutes per bridge; the Module~3 dual-chain sweep is run with a per-run time budget of 60\,s and 20 runs per benchmark. Baseline dynamic tools are given a 600\,s budget per benchmark instance. The benchmark reconstruction, fork blocks, and prompt templates are released with the artifact at \url{https://github.com/[anonymized-for-review]/bridgesentry}.
 
 \subsection{RQ1: Comparison with Baselines}
@@ -759,9 +759,78 @@ The synchronized dual-EVM architecture currently supports only EVM-compatible ch
 
 The global snapshot mechanism, while preventing inconsistent state exploration, introduces an artificial coupling between the two chain instances. Real-world blockchains operate asynchronously with independent block production, variable finality delays, and potential for MEV-driven timestamp manipulation. Although BridgeSentry models cross-chain timing through configurable relay delays and independent timestamp advancement as described in Section~\ref{sec:method}, it does not fully simulate the network-layer nondeterminism and validator incentive dynamics that produce the most complex temporal vulnerabilities. This is a fundamental limitation of any local simulation approach and motivates integration with testnet-based evaluation environments.
 
-The LLM-based modeling stage introduces latency: Module~2 scenario generation was measured at roughly 8--9 minutes per bridge in representative cases (Nomad 8.2\,min, Qubit 8.9\,min) on the free NVIDIA NIM tier, with high run-to-run variance dominated by API latency rather than local compute (one bridge took $\approx$74\,min under rate-limiting). This modeling stage dominates the end-to-end analysis cost, since Module~3 reaches a violation in 1.72\,s on average. We use a self-hosted open-weight backend (\texttt{gpt-oss-120b} via NVIDIA NIM), which avoids per-token API cost but still incurs inference latency; per-token usage is not instrumented in the current pipeline, and a systematic comparison against proprietary and code-specialized models is left to future work.
+The LLM-based modeling stage introduces latency: Module~2 scenario generation was measured at roughly 8--9 minutes per bridge in representative cases (Nomad 8.2\,min, Qubit 8.9\,min) on the free NVIDIA NIM tier, with high run-to-run variance dominated by API latency rather than local compute (one bridge took $\approx$74\,min under rate-limiting). This modeling stage dominates the end-to-end analysis cost, since Module~3 reaches a violation in 1.72\,s on average. We use a self-hosted open-weight backend (\texttt{gpt-oss-120b} via NVIDIA NIM) for the main experiments, which avoids per-token API cost but still incurs inference latency; per-token usage is not instrumented in the current pipeline. A systematic comparison against a proprietary reasoning model is reported in Section~\ref{sec:backend}.
 
-Finally, the benchmark of 12 EVM-compatible exploits represents 23.5\% of the available 51-incident dataset. The selection criteria requiring verified source code and EVM compatibility exclude the most architecturally complex cross-chain interactions. Performance on heterogeneous-chain vulnerabilities and zero-day exploits remains to be evaluated.
+Finally, the benchmark of 12 EVM-compatible exploits represents roughly 25\% of the 48-record knowledge base. The selection criteria requiring verified source code and EVM compatibility exclude the most architecturally complex cross-chain interactions. Performance on heterogeneous-chain vulnerabilities and zero-day exploits remains to be evaluated.
+
+\subsection{LLM Backend: Open-Weight vs Proprietary}
+\label{sec:backend}
+
+Modules~1--3 are LLM-driven, so the choice of language model shapes the extracted
+ATG, the invariants, and the generated attack scenarios. We compare the open-weight
+backend used above (\texttt{gpt-oss-120b}, served free via NVIDIA NIM) against a
+proprietary reasoning model (\texttt{gemini-2.5-pro}, via OpenRouter) under an
+otherwise identical pipeline, regenerating all 12 benchmarks with each backend.
+
+\paragraph{Scenario quality: count metrics mislead.}
+On surface statistics the open-weight backend appears \emph{richer}---it emits more
+scenarios per bridge (mean 19.2 vs 16.2) and more distinct vulnerability-class
+labels (18.2 vs 9.5)---but these quantity metrics reward verbosity, not exploit
+fidelity. A \emph{blind} LLM-as-judge protocol (each scenario set presented as
+``System~A''/``System~B'' with the backend hidden, scored on realism, root-cause
+alignment, warranted depth, and breadth) inverts the ordering: the proprietary
+backend wins on all three judged bridges (Table~\ref{tab:backend}). The judges'
+rationales are consistent---the proprietary model grounds each exploit in the
+contract's real functions and reconstructs the documented root cause, whereas the
+open-weight model pads its larger scenario count with invented functions,
+``assume-already-compromised'' premises, and near-duplicate boilerplate.
+
+\begin{table}[t]
+\centering
+\caption{Blind scenario-quality judging (1--10, higher is better) and end-to-end
+execution parity. The proprietary backend wins decisively on scenario quality while
+matching the open-weight backend on every detection/execution metric.}
+\label{tab:backend}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & \texttt{gpt-oss-120b} & \texttt{gemini-2.5-pro} \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Blind scenario-quality score (overall)}}\\
+\quad Nomad      & 3.5 & \textbf{8.0} \\
+\quad FEGtoken   & 4   & \textbf{7}   \\
+\quad Multichain & 5   & \textbf{7}   \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{End-to-end (240 real-bytecode runs)}}\\
+\quad Detection rate        & 12/12 & 12/12 \\
+\quad Mean TTE              & 1.72\,s & 1.60\,s \\
+\quad Instance-level FPR    & 69.8\% & 72.4\% \\
+\quad Bridges executing bytecode & 11/12 & 11/12 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Execution parity and a harness caveat.}
+Despite the quality gap, the two backends are statistically indistinguishable on the
+end-to-end metrics (Table~\ref{tab:backend}): both reach 12/12 detection, comparable
+mean TTE ($1.60$ vs $1.72$\,s), and comparable strict instance-level FPR
+($72.4\%$ vs $69.8\%$). Reaching this parity required one harness fix: the proprietary
+model names ATG nodes and edges more freely, and for two bridges (FEGtoken,
+PolyNetwork) the resulting node topology failed to bind to the deployed contracts, so
+the fuzzer fell back to non-executing ``simulation'' mode. Normalizing those two ATGs'
+node/edge topology to the canonical contract names---while keeping the model-generated
+invariants and scenarios---restored real-bytecode execution (e.g.\ FEGtoken recovered
+to a $12.1\%$ instance-FPR with 358 basic blocks and 88\% genuine TP instances). One
+benchmark (GemPad) executes zero bytecode under \emph{both} backends, a harness-level
+limitation independent of the model. This indicates the framework is backend-agnostic
+at the detection level; a stronger model buys scenario fidelity, not raw detection.
+
+\paragraph{Cost.}
+The quality gain is not free: \texttt{gemini-2.5-pro} is a reasoning model, runs about
+$2.7\times$ slower per bridge, and bills reasoning tokens. We therefore report the main
+results on the open-weight backend (free, self-hostable, reproducible) and recommend the
+proprietary backend when scenario fidelity is the priority. The blind judging covers
+three bridges and uses model judges rather than human experts; a full human study is
+left as future work.
 
 \subsection{Threats to Validity}
 
@@ -778,7 +847,7 @@ Construct validity threats relate to the XCC metric, which is computed against a
 
 \subsection{Future Work}
 
-Several directions warrant investigation. Extending BridgeSentry to non-EVM chains, including Cosmos IBC and Solana, would broaden its applicability to the full cross-chain ecosystem. Incorporating formal verification for the synthesized invariants, either via bounded model checking or through integration with the EPG framework~\cite{qin2025epg}, would address the soundness limitations of LLM-generated invariants. A systematic comparison of LLM backends---proprietary GPT-4o-class models against the self-hosted open-weight model used here and code-specialized alternatives (e.g., DeepSeek-Coder-V2, Llama-3)---would characterize the trade-off between modeling quality, cost, and reproducibility. Adopting a domain-specific embedding model for the RAG module, such as a CodeBERT variant fine-tuned on Solidity, may improve retrieval precision for structurally similar exploits. A feedback loop from discovered vulnerabilities back into the knowledge base would enable continual learning. Finally, simulating realistic block-production nondeterminism and MEV-driven reordering within the dual-EVM harness would test BridgeSentry's robustness against temporal attack vectors beyond configurable relay delays.
+Several directions warrant investigation. Extending BridgeSentry to non-EVM chains, including Cosmos IBC and Solana, would broaden its applicability to the full cross-chain ecosystem. Incorporating formal verification for the synthesized invariants, either via bounded model checking or through integration with the EPG framework~\cite{qin2025epg}, would address the soundness limitations of LLM-generated invariants. Section~\ref{sec:backend} compares the self-hosted open-weight backend against one proprietary reasoning model (\texttt{gemini-2.5-pro}); extending this to GPT-4o-class models and code-specialized alternatives (e.g., DeepSeek-Coder-V2, Llama-3), and to a full human quality study, would further characterize the trade-off between modeling quality, cost, and reproducibility. Adopting a domain-specific embedding model for the RAG module, such as a CodeBERT variant fine-tuned on Solidity, may improve retrieval precision for structurally similar exploits. A feedback loop from discovered vulnerabilities back into the knowledge base would enable continual learning. Finally, simulating realistic block-production nondeterminism and MEV-driven reordering within the dual-EVM harness would test BridgeSentry's robustness against temporal attack vectors beyond configurable relay delays.
 
 % ============================================================
 \section{Conclusion}\label{sec:conclusion}

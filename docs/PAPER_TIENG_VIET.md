@@ -39,7 +39,7 @@ Mặc dù các công cụ này cùng thúc đẩy bảo mật liên chuỗi, m�
 Bài báo này giải quyết khoảng trống này bằng cách đề xuất **BridgeSentry**, một framework tích hợp ba module phối hợp:
 
 1. **Bộ trích xuất ngữ nghĩa** sử dụng LLM để phân tích mã nguồn hợp đồng thông minh của bridge và logic relay ngoài chuỗi, tạo ra Đồ thị Chuyển đổi Nguyên tử (ATG) [27] được chú thích với các bất biến cấp giao thức bao gồm bảo toàn tài sản, thứ tự sự kiện, và các phụ thuộc ủy quyền trên chuỗi nguồn, relay và chuỗi đích.
-2. **Bộ sinh kịch bản tấn công tăng cường truy xuất** truy vấn cơ sở tri thức có cấu trúc các vụ khai thác liên chuỗi đã ghi nhận — lấy từ danh mục 51 sự cố của Wu và cộng sự [4] cùng các corpus SmartAxe và XScope [3, 6, 2] — để sinh ra các chuỗi tấn công có động cơ kinh tế hợp lý nhắm vào các bất biến đã xác định.
+2. **Bộ sinh kịch bản tấn công tăng cường truy xuất** truy vấn cơ sở tri thức có cấu trúc gồm 48 bản ghi khai thác liên chuỗi đã ghi nhận — biên soạn từ post-mortem sự cố và các corpus SmartAxe, XScope [3, 6, 2], theo danh mục tấn công của Wu và cộng sự [4] — để sinh ra các chuỗi tấn công có động cơ kinh tế hợp lý nhắm vào các bất biến đã xác định.
 3. **Công cụ fuzzing đa chuỗi đồng bộ** duy trì các instance EVM ghép cặp được kết nối qua mock relay, thực thi các kịch bản tấn công đã sinh dưới dạng seed được dẫn hướng, và sử dụng các điểm mốc ngữ nghĩa để lái fuzzer tới các trạng thái mà bất biến liên chuỗi có khả năng bị vi phạm.
 
 ### Các đóng góp chính
@@ -186,7 +186,7 @@ BridgeSentry gồm ba module hoạt động tuần tự: (1) trích xuất ngữ
 │  [Mã nguồn Bridge] → [LLM Semantic Extractor] → [ATG + Φ]       │
 ├──────────────────────────────────────────────────────────────────┤
 │  Module 2: Sinh Kịch bản Tấn công                                │
-│  [Cơ sở tri thức 51 vụ] → [RAG Generator] → [Kịch bản {S1..Sn}]│
+│  [Cơ sở tri thức 48 bản ghi] → [RAG Generator] → [Kịch bản {S1..Sn}]│
 ├──────────────────────────────────────────────────────────────────┤
 │  Module 3: Fuzzing Đa chuỗi Đồng bộ                             │
 │  [EVM Chuỗi nguồn] ↔ [Mock Relay] ↔ [EVM Chuỗi đích] → [Checker]│
@@ -370,7 +370,7 @@ Toán tử đột biến được thông tin bởi cấu trúc ATG. Các đột 
 
 #### Bộ dữ liệu Benchmark
 
-12 vụ khai thác cầu nối liên chuỗi thực tế được tái dựng, chọn từ dataset 51 sự cố [4]:
+12 vụ khai thác cầu nối liên chuỗi thực tế được tái dựng, chọn từ các sự cố liên chuỗi đã ghi nhận [4]:
 
 | Sự cố | Giai đoạn tấn công | Thiệt hại ($M) | Năm |
 |-------|-------------------|----------------|-----|
@@ -412,7 +412,7 @@ Ngân sách thời gian cho công cụ động: **600 giây** mỗi instance ben
 
 #### Triển khai và Phần cứng
 
-BridgeSentry gồm khoảng **2.900 dòng Python** cho tầng điều phối + tích hợp LLM + RAG (Module 1–2) và **8.600 dòng Rust** cho công cụ fuzzing dual-EVM xây trên thư viện revm (Module 3), cộng thêm **5.600 dòng Rust** hiện thực bốn bản tái hiện baseline dùng ở Mục 5. Backend LLM là **`openai/gpt-oss-120b`** phục vụ qua **NVIDIA NIM API**; bộ truy xuất RAG dùng embedder câu **`all-MiniLM-L6-v2`** trên index FAISS. *(Ghi chú: bản phát triển dùng NVIDIA NIM gpt-oss-120b; nếu dùng mô hình cỡ GPT-4o cho lần chạy camera-ready thì cập nhật lại và chạy lại Module 1–2.)* Module 1–2 (mô hình hóa LLM) mất cỡ vài phút mỗi bridge; sweep dual-chain của Module 3 chạy với ngân sách **60 giây/lần** và **20 lần chạy mỗi benchmark**. Công cụ baseline động được cấp ngân sách **600 giây** mỗi benchmark.
+BridgeSentry gồm khoảng **2.900 dòng Python** cho tầng điều phối + tích hợp LLM + RAG (Module 1–2) và **8.600 dòng Rust** cho công cụ fuzzing dual-EVM xây trên thư viện revm (Module 3), cộng thêm **5.600 dòng Rust** hiện thực bốn bản tái hiện baseline dùng ở Mục 5. Backend LLM chính là **`openai/gpt-oss-120b`** phục vụ qua **NVIDIA NIM API** (free, tự host được, tái lập); bộ truy xuất RAG dùng embedder câu **`all-MiniLM-L6-v2`** trên index FAISS. So sánh với mô hình sở hữu (Gemini 2.5 Pro) được trình bày ở Mục 6. Module 1–2 (mô hình hóa LLM) mất cỡ vài phút mỗi bridge; sweep dual-chain của Module 3 chạy với ngân sách **60 giây/lần** và **20 lần chạy mỗi benchmark**. Công cụ baseline động được cấp ngân sách **600 giây** mỗi benchmark.
 
 ### 5.3. RQ1: So sánh với Baselines
 
@@ -520,11 +520,35 @@ Về mặt định tính, ưu thế độ phủ liên chuỗi cũng mang tính *
 
 - **Coupling nhân tạo giữa hai instance chuỗi:** Blockchain thực tế hoạt động bất đồng bộ với sản xuất block độc lập, độ trễ finality biến đổi, và tiềm năng thao túng timestamp do MEV.
 
-- **Độ trễ của giai đoạn mô hình hóa LLM:** Module 2 sinh kịch bản đo được khoảng **8–9 phút/bridge** ở các ca đại diện (Nomad 8,2 phút, Qubit 8,9 phút) trên tier NVIDIA NIM miễn phí, phương sai run-to-run cao do độ trễ API chứ không phải compute (một bridge mất ≈74 phút khi bị rate-limit). Giai đoạn mô hình hóa này chi phối chi phí phân tích tổng thể vì Module 3 đạt vi phạm trung bình 1,72 s. Backend open-weight tự host (`gpt-oss-120b` qua NVIDIA NIM) tránh chi phí API theo token nhưng vẫn có độ trễ suy luận; pipeline hiện chưa đo token/lần, và so sánh hệ thống với mô hình sở hữu/chuyên code để dành cho tương lai.
+- **Độ trễ của giai đoạn mô hình hóa LLM:** Module 2 sinh kịch bản đo được khoảng **8–9 phút/bridge** ở các ca đại diện (Nomad 8,2 phút, Qubit 8,9 phút) trên tier NVIDIA NIM miễn phí, phương sai run-to-run cao do độ trễ API chứ không phải compute (một bridge mất ≈74 phút khi bị rate-limit). Giai đoạn mô hình hóa này chi phối chi phí phân tích tổng thể vì Module 3 đạt vi phạm trung bình 1,72 s. Backend open-weight tự host (`gpt-oss-120b` qua NVIDIA NIM) tránh chi phí API theo token nhưng vẫn có độ trễ suy luận; pipeline hiện chưa đo token/lần. So sánh hệ thống với mô hình sở hữu (Gemini 2.5 Pro) trình bày ở Mục 6.2.
 
 - **Benchmark hạn chế:** 12 vụ khai thác tương thích EVM, tất cả trên chuỗi EVM. Hiệu suất trên lỗ hổng chuỗi không đồng nhất và zero-day cần đánh giá thêm.
 
-### 6.2. Mối đe dọa với Tính hợp lệ (Threats to Validity)
+### 6.2. So sánh LLM Backend: Mã nguồn mở vs Sở hữu
+
+Module 1–3 dựa trên LLM nên lựa chọn mô hình ảnh hưởng ATG, invariant và kịch bản. Chúng tôi so sánh backend mã nguồn mở (`gpt-oss-120b`, free qua NVIDIA NIM) với mô hình sở hữu (`gemini-2.5-pro` qua OpenRouter) trên **cùng pipeline**, tái sinh cả 12 benchmark bằng mỗi backend.
+
+**Chất lượng kịch bản: metric đếm gây hiểu lầm.** Trên thống kê bề mặt, backend mã nguồn mở trông *phong phú hơn* (19,2 vs 16,2 kịch bản/bridge; 18,2 vs 9,5 vuln-class), nhưng các metric số lượng thưởng cho sự dài dòng, không phải độ trung thực exploit. Giao thức **LLM-as-judge mù** (mỗi bộ kịch bản đưa cho judge dưới tên "System A"/"System B", giấu backend, chấm realism/root-cause/độ sâu/độ rộng) **đảo ngược** thứ tự: mô hình sở hữu thắng cả 3 bridge được chấm.
+
+| Bridge | `gpt-oss-120b` | `gemini-2.5-pro` |
+|---|---|---|
+| *Điểm chất lượng kịch bản (blind judge)* | | |
+| Nomad | 3,5 | **8,0** |
+| FEGtoken | 4 | **7** |
+| Multichain | 5 | **7** |
+| *End-to-end (240 run real-bytecode)* | | |
+| Detection rate | 12/12 | 12/12 |
+| Mean TTE | 1,72 s | 1,60 s |
+| Instance-level FPR | 69,8% | 72,4% |
+| Bridge execute bytecode | 11/12 | 11/12 |
+
+Lý do judge nhất quán: mô hình sở hữu **bám sát hàm thật** của contract và tái dựng đúng root cause, còn mã nguồn mở **độn** số kịch bản lớn hơn bằng hàm bịa, giả định "đã compromise sẵn", và boilerplate gần-trùng-lặp.
+
+**Ngang bằng execution + một caveat harness.** Dù chênh về chất lượng, hai backend **khó phân biệt** trên metric end-to-end: cùng 12/12 detection, TTE tương đương (1,60 vs 1,72 s), FPR instance-level tương đương (72,4% vs 69,8%). Đạt được ngang bằng này cần một fix harness: mô hình sở hữu đặt tên node/edge của ATG tự do hơn, và với 2 bridge (FEGtoken, PolyNetwork) topology node không bind được contract deploy → fuzzer rơi về "sim" không execute. **Normalize topology node/edge của 2 ATG đó về tên contract canonical** — vẫn giữ invariant & kịch bản do model sinh — khôi phục execution real-bytecode (vd FEGtoken: FPR 12,1%, 358 basic block, 88% instance TP thật). Một benchmark (GemPad) execute 0 bytecode ở **cả hai** backend — giới hạn harness độc lập model. → Framework **backend-agnostic ở mức detection**; model mạnh hơn mua **độ trung thực kịch bản**, không phải detection thô.
+
+**Chi phí.** Lợi ích chất lượng không miễn phí: `gemini-2.5-pro` là mô hình reasoning, chậm ~2,7× mỗi bridge, tính reasoning token. Do đó **kết quả chính báo cáo trên backend mã nguồn mở** (free, tự host, tái lập) và khuyến nghị mô hình sở hữu khi ưu tiên độ trung thực kịch bản. Blind judge phủ 3 bridge, dùng judge model (không phải người) — nghiên cứu người đầy đủ để dành tương lai.
+
+### 6.3. Mối đe dọa với Tính hợp lệ (Threats to Validity)
 
 - **Tính hợp lệ nội bộ:** Lỗi tiềm ẩn trong tái dựng benchmark, giảm thiểu bằng xác minh mỗi tái dựng với hash giao dịch khai thác gốc. Module 3 chạy bytecode thật trên trạng thái fork nhưng được *dẫn hướng* bởi kịch bản ATG, nên một tái dựng đơn giản hóa quá mức có thể làm phồng tỷ lệ phát hiện. Giảm thiểu bằng tái dựng từ root cause đã ghi nhận, thực thi trên trạng thái fork tại block trước-tấn-công, và báo cáo tiêu chí khớp-predicate chặt cho baseline.
 
@@ -536,11 +560,11 @@ Về mặt định tính, ưu thế độ phủ liên chuỗi cũng mang tính *
 
 - **Tính hợp lệ cấu trúc:** Metric XCC tính dựa trên ATG do chính BridgeSentry sinh, và mỗi ATG chỉ có 2–8 cung liên chuỗi nên 100% XCC_ATG là ngưỡng dễ chạm. Để giảm vòng tròn, chúng tôi báo cáo thêm XCC_S độc lập (đồ thị gọi hàm Slither, trung bình 66,1%) có mẫu số không phụ thuộc ATG của ta; tuyên bố định tính rằng baseline đơn chuỗi phủ 0% cung qua-relay cũng không phụ thuộc cách dựng ATG.
 
-### 6.3. Hướng Phát triển Tương lai
+### 6.4. Hướng Phát triển Tương lai
 
 - Mở rộng BridgeSentry cho chuỗi không phải EVM (Cosmos IBC, Solana).
 - Tích hợp xác minh hình thức cho bất biến đã tổng hợp (bounded model checking, framework EPG).
-- So sánh hệ thống các backend LLM — mô hình cỡ GPT-4o sở hữu so với mô hình open-weight tự host đang dùng và các mô hình chuyên code (DeepSeek-Coder-V2, Llama-3) — để đặc trưng hóa đánh đổi giữa chất lượng mô hình hóa, chi phí và khả năng tái lập.
+- Mục 6.2 đã so sánh backend open-weight tự host với một mô hình sở hữu (`gemini-2.5-pro`); mở rộng sang mô hình cỡ GPT-4o, các mô hình chuyên code (DeepSeek-Coder-V2, Llama-3), và nghiên cứu chất lượng có người đánh giá đầy đủ sẽ đặc trưng hóa thêm đánh đổi chất lượng–chi phí–tái lập.
 - Áp dụng mô hình embedding đặc thù miền cho module RAG (ví dụ: CodeBERT fine-tune trên Solidity).
 - Vòng phản hồi từ lỗ hổng phát hiện được quay lại cơ sở tri thức cho học liên tục.
 - Mô phỏng tính không tất định sản xuất block thực tế và sắp xếp lại do MEV trong harness dual-EVM.
