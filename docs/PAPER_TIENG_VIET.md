@@ -538,13 +538,15 @@ Module 1–3 dựa trên LLM nên lựa chọn mô hình ảnh hưởng ATG, inv
 | Multichain | 5 | **7** |
 | *End-to-end (240 run real-bytecode)* | | |
 | Detection rate | 12/12 | 12/12 |
-| Mean TTE | 1,72 s | 1,60 s |
-| Instance-level FPR | 69,8% | 72,4% |
+| Mean TTE | 1,72 s | 1,66 s |
+| Instance-level FPR | 69,8% | 66,3% |
 | Bridge execute bytecode | 11/12 | 11/12 |
 
 Lý do judge nhất quán: mô hình sở hữu **bám sát hàm thật** của contract và tái dựng đúng root cause, còn mã nguồn mở **độn** số kịch bản lớn hơn bằng hàm bịa, giả định "đã compromise sẵn", và boilerplate gần-trùng-lặp.
 
-**Ngang bằng execution + một caveat harness.** Dù chênh về chất lượng, hai backend **khó phân biệt** trên metric end-to-end: cùng 12/12 detection, TTE tương đương (1,60 vs 1,72 s), FPR instance-level tương đương (72,4% vs 69,8%). Đạt được ngang bằng này cần một fix harness: mô hình sở hữu đặt tên node/edge của ATG tự do hơn, và với 2 bridge (FEGtoken, PolyNetwork) topology node không bind được contract deploy → fuzzer rơi về "sim" không execute. **Normalize topology node/edge của 2 ATG đó về tên contract canonical** — vẫn giữ invariant & kịch bản do model sinh — khôi phục execution real-bytecode (vd FEGtoken: FPR 12,1%, 358 basic block, 88% instance TP thật). Một benchmark (GemPad) execute 0 bytecode ở **cả hai** backend — giới hạn harness độc lập model. → Framework **backend-agnostic ở mức detection**; model mạnh hơn mua **độ trung thực kịch bản**, không phải detection thô.
+**Ngang bằng execution + một caveat harness.** Dù chênh về chất lượng, hai backend **khó phân biệt** trên metric end-to-end: cùng 12/12 detection, TTE tương đương (1,66 vs 1,72 s), FPR instance-level tương đương (66,3% vs 69,8%). Đạt được ngang bằng này cần một fix harness: mô hình sở hữu đặt tên node/edge của ATG tự do hơn, và với 2 bridge (FEGtoken, PolyNetwork) topology node không bind được contract deploy → fuzzer rơi về "sim" không execute. **Normalize topology node/edge của 2 ATG đó về tên contract canonical** — vẫn giữ invariant & kịch bản do model sinh — khôi phục execution real-bytecode (vd FEGtoken: FPR 10,1%, instance TP thật). Một benchmark (GemPad) execute 0 bytecode ở **cả hai** backend — giới hạn harness độc lập model. → Framework **backend-agnostic ở mức detection**; model mạnh hơn mua **độ trung thực kịch bản**, không phải detection thô.
+
+**RQ2 ablation và RQ3 cũng TÁI HIỆN trên backend sở hữu**, xác nhận các finding cấu trúc không phải artifact của một model cụ thể: detection bão hòa 12/12 cho mọi biến thể ablated; bỏ Module 1 hoặc 2 làm sụp coverage liên chuỗi xuống ≤3% với 0 basic block execute (hollow detection); bỏ đồng bộ giữ nguyên detection lẫn coverage (null trên detection); và trong các tham số RQ3 chỉ ngân sách thời gian **T** tác động — detection tăng từ 3/12 ở T=0,5s lên 12/12 ở T=5s, còn k và β phẳng.
 
 **Chi phí.** Lợi ích chất lượng không miễn phí: `gemini-2.5-pro` là mô hình reasoning, chậm ~2,7× mỗi bridge, tính reasoning token. Do đó **kết quả chính báo cáo trên backend mã nguồn mở** (free, tự host, tái lập) và khuyến nghị mô hình sở hữu khi ưu tiên độ trung thực kịch bản. Blind judge phủ 3 bridge, dùng judge model (không phải người) — nghiên cứu người đầy đủ để dành tương lai.
 
