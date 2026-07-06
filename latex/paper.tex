@@ -49,7 +49,7 @@ The central technical challenge is state explosion. A bridge execution is not a 
 
 Existing security tools address this problem only partially. Static analyzers such as SmartAxe~\cite{liao2024smartaxe} detect cross-chain-specific vulnerability patterns in smart contract source code, but they cannot exercise runtime state transitions across two ledgers and a relay. Rule-based monitors such as XScope~\cite{zhang2022xscope} identify predefined attack signatures in transaction logs, but they operate after transactions have occurred and are constrained by hand-written rules. Graph-based systems such as BridgeGuard~\cite{wu2025safeguarding} and BridgeShield~\cite{lin2025bridgeshield} model observed cross-chain behavior, but they are primarily post-hoc classifiers rather than proactive vulnerability discovery engines. Single-chain fuzzers such as ItyFuzz~\cite{shou2023ityfuzz} and SmartShot~\cite{liang2025smartshot} reduce redundant exploration through snapshots, yet they do not model synchronized source-chain, relay, and destination-chain semantics. LLM-assisted tools such as GPTScan~\cite{sun2024gptscan} and the multi-agent system of Wei et al.~\cite{wei2025llm} improve semantic understanding, but they target individual contracts and do not provide a formal guarantee that LLM-generated invariants are logically consistent with the bridge protocol.
 
-This limitation motivates the design principle behind BridgeSentry: the LLM should guide exploration, not serve as an unchecked oracle. We use the LLM to summarize protocol intent, construct candidate Atomic Transfer Graphs (ATGs), and propose candidate invariants and attack scenarios. These candidates are then constrained by formal validation before they influence fuzzing. At the protocol level, the extracted source-chain, relay, and destination-chain state machines are translated into a TLA+-style transition model, and model checking is used to reject invariants that are inconsistent with the intended cross-chain protocol. At the code level, symbolic execution is used as a second validation layer to check whether the surviving invariants are compatible with the smart-contract implementation. Only invariants that pass these validation gates are compiled into executable oracles and semantic waypoints for the fuzzer. In this way, LLM reasoning reduces the search space, while formal verification limits hallucination and prevents unsupported semantic assumptions from steering the dynamic analysis.
+This limitation motivates the design principle behind BridgeSentry: the LLM should guide exploration, not serve as an unchecked oracle. We use the LLM to summarize protocol intent, construct candidate Atomic Transfer Graphs (ATGs), and propose candidate invariants and attack scenarios. These candidates are then constrained by a 3-stage validation pipeline before they influence fuzzing. This pipeline checks candidate invariants against the protocol specification, evaluates them against normal transaction traces to prune properties violated by legitimate operations, and cross-checks them pairwise for logical consistency. Only invariants that pass these validation gates are compiled into executable assertions used as both fuzzing oracles and semantic waypoints. In this way, LLM reasoning reduces the search space, while trace-based and consistency-based validation limits hallucination and prevents unsupported semantic assumptions from steering the dynamic analysis.
 
 BridgeSentry addresses the remaining capability gap by combining formally validated semantic modeling with synchronized cross-chain fuzzing. Rather than exploring arbitrary transaction sequences in the full product state, BridgeSentry focuses the fuzzer on protocol-relevant regions: message creation, relay parsing, authorization checks, replay protection, and asset-conservation boundaries. The resulting workflow turns the cross-chain state explosion problem into a guided search over formally screened protocol invariants and historically grounded attack hypotheses.
 
@@ -65,7 +65,7 @@ The principal contributions of this work are as follows:
 
 \begin{itemize}
     \item We formulate cross-chain bridge fuzzing as a state-explosion problem over the product of source-chain, relay, and destination-chain state machines, and show how LLM-derived ATGs provide a compact semantic search space for dynamic vulnerability discovery.
-    \item We introduce a formally validated invariant pipeline in which LLM-generated protocol invariants are screened by TLA+-style model checking and smart-contract symbolic execution before being used as fuzzing oracles.
+    \item We introduce a 3-stage validation pipeline in which LLM-generated protocol invariants are screened by specification matching, normal-trace pruning, and pairwise consistency cross-checks before being used as fuzzing oracles.
     \item We adapt the Atomic Transfer Graph formalism of D\"ubler et al.~\cite{dubler2025atg} to the cross-chain bridge fuzzing setting by defining domain-specific invariant categories and compiling validated invariants into executable assertions and semantic waypoints.
     \item We design a synchronized snapshot mechanism for consistent state management across dual EVM instances and a mock relay, ensuring that the fuzzer explores cross-chain state spaces without introducing artificial inconsistencies.
     \item We evaluate BridgeSentry on 12 reconstructed real-world exploits covering source-chain, off-chain, and destination-chain attack surfaces, and---because most baselines lack runnable artifacts on this benchmark---re-implement four of them to obtain a per-bridge comparison, showing that out-of-the-box tools do not handle cross-chain incidents and that detection becomes feasible only once cross-chain modeling is supplied.
@@ -233,19 +233,15 @@ BridgeSentry consists of four modules operating in sequence: (1) LLM-based seman
 \node[module, fill=green!3, fit=(src)(docs)(llm)(cand), label={[modlabel]above left:Module 1: Semantic Extraction}] {};
 \end{scope}
 
-\node[block, fill=cyan!10, below=1.15cm of src] (tla) {Protocol\\model checker};
-\node[block, fill=cyan!10, right=of tla] (sym) {Symbolic\\execution};
-\node[block, fill=cyan!10, right=of sym] (trace) {Normal-trace\\filter};
-\node[block, fill=cyan!10, right=of trace] (valid) {Validated ATG\\$G$ and $\Phi$};
-\draw[dataarr] (cand) -- (tla);
-\draw[arr] (tla) -- (sym);
-\draw[arr] (sym) -- (trace);
-\draw[arr] (trace) -- (valid);
+\node[block, fill=cyan!10, below=1.15cm of src, minimum width=8.05cm, xshift=2.9cm] (val) {3-Stage Invariant Validation\\{\scriptsize Spec-Match $\cdot$ Trace-Pruning $\cdot$ Consistency}\\\scriptsize$\Phi = \{ \phi_i \mid spec(\phi_i) \land trace\_ok(\phi_i) \land consistent(\phi_i) \}$};
+\node[block, fill=cyan!10, right=of val] (valid) {Validated ATG\\$G$ and $\Phi$};
+\draw[dataarr] (cand) -- (val);
+\draw[arr] (val) -- (valid);
 \begin{scope}[on background layer]
-\node[module, fill=cyan!3, fit=(tla)(sym)(trace)(valid), label={[modlabel]above left:Module 2: Invariant Validation}] {};
+\node[module, fill=cyan!3, fit=(val)(valid), label={[modlabel]above left:Module 2: Invariant Validation}] {};
 \end{scope}
 
-\node[block, fill=orange!10, below=1.15cm of tla] (kb) {Exploit KB\\(48 incidents)};
+\node[block, fill=orange!10, anchor=north] (kb) at ($(src |- val.south) + (0,-1.15cm)$) {Exploit KB\\(48 incidents)};
 \node[block, fill=orange!10, right=of kb] (retr) {Retriever\\and ranker};
 \node[block, fill=orange!10, right=of retr] (rag) {RAG scenario\\generator};
 \node[block, fill=orange!10, right=of rag] (scenarios) {Scenarios\\and waypoints};
@@ -275,7 +271,7 @@ BridgeSentry consists of four modules operating in sequence: (1) LLM-based seman
 \end{scope}
 \end{tikzpicture}
 }
-\caption{Overall architecture of BridgeSentry. Module~1 extracts protocol semantics from source code, ABI metadata, and documentation. Module~2 validates candidate ATGs and invariants through protocol-level model checking, code-level symbolic execution, and normal-trace filtering. Module~3 retrieves historical exploit patterns and generates attack scenarios with semantic waypoints. Module~4 executes these scenarios in a synchronized dual-EVM harness with an explicit relay and global snapshot manager, then reports invariant violations. Solid arrows denote execution flow; dashed arrows denote semantic guidance or validation artifacts.}
+\caption{Overall architecture of BridgeSentry. Module~1 extracts protocol semantics from source code, ABI metadata, and documentation. Module~2 validates candidate ATGs and invariants through a 3-stage validation pipeline: specification matching, normal-transaction-trace pruning, and pairwise consistency checking. Module~3 retrieves historical exploit patterns and generates attack scenarios with semantic waypoints. Module~4 executes these scenarios in a synchronized dual-EVM harness with an explicit relay and global snapshot manager, then reports invariant violations. Solid arrows denote execution flow; dashed arrows denote semantic guidance or validation artifacts.}
 \label{fig:architecture}
 \end{figure*}
 
@@ -750,7 +746,7 @@ Qualitatively, the cross-chain coverage advantage is also structural: single-cha
 
 BridgeSentry has several limitations that merit discussion.
 
-The semantic extraction module depends on the quality of the LLM's code understanding. For highly obfuscated or compiled-only contracts where source code is unavailable, ATG construction may be incomplete or inaccurate. The validation pipeline reduces unsupported LLM output, but it does not make the entire deployed bridge system fully verified. The protocol model is necessarily bounded, and symbolic execution can be limited by path explosion, external calls, and missing environmental assumptions. Stronger machine-checked specifications and deeper symbolic summaries remain important extensions.
+The semantic extraction module depends on the quality of the LLM's code understanding. For highly obfuscated or compiled-only contracts where source code is unavailable, ATG construction may be incomplete or inaccurate. The validation pipeline reduces unsupported LLM output, but it does not make the entire deployed bridge system fully verified. The validation is necessarily bounded by the coverage of collected normal traces and the precision of the specification match. Integrating machine-checked specifications and formal verification remains an important direction.
 
 The RAG module is bounded by the coverage of the exploit knowledge base; attacks that exploit vulnerability classes not represented in the 51 historical incidents will receive weaker scenario guidance. The embedding model, all-MiniLM-L6-v2, is a general-purpose sentence transformer and may not capture the structural nuances of Solidity code or EVM opcode traces with the same fidelity as a domain-specific embedding model.
 

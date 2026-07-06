@@ -38,13 +38,13 @@ văn = **misconduct**; thầy phản biện chỉ cần chạy lại repo là l�
 
 | # | Vị trí trong báo cáo | Con số ĐANG GHI (sai) | Con số THẬT (phải sửa) |
 |---|---|---|---|
-| 1 | Tóm tắt, §4.3.3, Bảng 4.3 | **TTE = 47 giây (±14)** | **TTE trung bình 1.72 s, trung vị ~1.2 s** (real-bytecode) |
+| 1 | Tóm tắt, §4.3.3, Bảng 4.3 | **TTE = 47 giây (±14)** | **TTE trung bình 1.66 s, trung vị ~1.2 s** (real-bytecode) |
 | 2 | Tóm tắt, §1.3.1, §1.5, §2.2, §3.3.1, Alg.3 `K={k1..k51}`, §4.2.1, Phụ lục B | **KB = 51 vụ** | **48 bản ghi** (31 tuyển chọn + 12 XScope + 5 SmartAxe), 36 bridge. "51" là eval-set của BridgeShield, KHÔNG phải KB của ta |
-| 3 | §1.3.2, §3.2.1, Alg.4, §3.5.1, §4.2.4 | **LLM = GPT-4o** (temp 0.2, top-p 0.95, $0.15/lần) | **gpt-oss-120b qua NVIDIA NIM (free)**; đang chuyển **Gemini 2.5 Pro**. Chi phí $0.15 và cấu hình GPT-4o là bịa |
-| 4 | **Bảng 4.3 (ablation)** toàn bộ | DR 7/12, 8/12, 6/12; FPR 4.2/18.7/6.1/31.5%; TTE 47/112/203/89 | **Detection BÃO HÒA 12/12 cho MỌI biến thể.** −SE/−RAG **sụp COVERAGE** (XCC 100%→2.6%, blocks ~967→0), KHÔNG sụp DR. −Sync **null trên detection** (cùng tập invariant, chỉ đổi số lần). FPR ablation là bịa |
-| 5 | Bảng 4.3, §4.4.1 | **FPR 4.2%** (full) | **Bug-level FPR ≈ 0% (12/12 thật); instance-level strict FPR = 69.8%** (37.086 instance). 4.2% là bịa |
-| 6 | §4.6 | **XCC_ATG=78.4%, XCC_S=72.1%, Pearson r=0.94**; ItyFuzz 38.4%, SmartShot 44.7%, VulSEye 41.3% | **XCC_ATG=100%, XCC_S=66.1%** (11 bridge, Slither). **KHÔNG có Pearson r=0.94**. Baseline XCC chưa đo → không được bịa |
-| 7 | §4.5.1, §4.5.3 (RQ3) | "DR tăng theo k đến k=5"; "β: DR đỉnh 91.7% tại [0.3,0.5], 75% tại 0.1, 83.3% tại 0.7" | **k PHẲNG, β PHẲNG (không tác động); chỉ T (time budget) tác động** — 12/12 đạt ở T≈2 s. Các đỉnh 91.7/75/83.3% là bịa |
+| 3 | §1.3.2, §3.2.1, Alg.4, §3.5.1, §4.2.4 | **LLM = GPT-4o** (temp 0.2, top-p 0.95, $0.15/lần) | **gpt-oss-120b qua NVIDIA NIM (free)**; nay CHÍNH THỨC **Gemini 2.5 Pro** (primary). Chi phí $0.15 và cấu hình GPT-4o là bịa |
+| 4 | **Bảng 4.3 (ablation)** toàn bộ | DR 7/12, 8/12, 6/12; FPR 4.2/18.7/6.1/31.5%; TTE 47/112/203/89 | **Detection BÃO HÒA 12/12 cho MỌI biến thể.** −SE/−RAG **sụp COVERAGE** (XCC 96%→≤3%, blocks ~615→0), KHÔNG sụp DR. −Sync **null trên detection** (cùng tập invariant, chỉ đổi số lần). FPR ablation là bịa |
+| 5 | Bảng 4.3, §4.4.1 | **FPR 4.2%** (full) | **Bug-level FPR ≈ 0% (12/12 thật); instance-level strict FPR = 66.3%** (22.906 instance). 4.2% là bịa |
+| 6 | §4.6 | **XCC_ATG=78.4%, XCC_S=72.1%, Pearson r=0.94**; ItyFuzz 38.4%, SmartShot 44.7%, VulSEye 41.3% | **XCC_ATG=96%, XCC_S=58.4%** (11 bridge, Slither). **KHÔNG có Pearson r=0.94**. Baseline XCC chưa đo → không được bịa |
+| 7 | §4.5.1, §4.5.3 (RQ3) | "DR tăng theo k đến k=5"; "β: DR đỉnh 91.7% tại [0.3,0.5], 75% tại 0.1, 83.3% tại 0.7" | **k PHẲNG, β PHẲNG (không tác động); chỉ T (time budget) tác động** — 12/12 đạt ở T≈5 s (bão hòa). Các đỉnh 91.7/75/83.3% là bịa |
 | 8 | Bảng 4.2, §4.2.2 | ItyFuzz **2/12 (smoke)**, GPTScan **0/2 (smoke)** | **ItyFuzz 0/12, GPTScan 0/12 trên FULL sweep** (20 run × 12 bridge, đã verify raw log). "smoke/2-12/0-2" là dữ liệu cũ |
 | 9 | §3.5.4 | "Snapshot compression giảm **80% memory**"; "Parallel execution" | Chưa đo/chưa chắc đã hiện thực → **không được nêu như fact**. Bỏ hoặc đo thật |
 | 10 | §3.5.1 | revm==3.5.0, Rust 1.75, solc 0.8.24, openai/langchain | Phải khớp **đúng version thật** trong repo (lab dùng solc 0.8.20; engine Rust thật). Verify lại trước khi ghi |
@@ -106,7 +106,7 @@ Hoặc (a) định nghĩa `d_i` là *"khoảng cách còn lại tới biên vi p
 1. **Thiếu hình minh họa ATG thật**: báo cáo nói nhiều về ATG nhưng không có **một ví dụ ATG cụ thể** (đồ thị node/edge/invariant của 1 bridge, ví dụ Nomad). Nên thêm 1 hình ATG thật → tăng tính thuyết phục rất nhiều.
 2. **§3.3.4 "Ví dụ kịch bản sinh ra" để trống** (chỉ "xem phụ lục"). Chương phương pháp nên có **ít nhất 1 ví dụ scenario inline** kèm giải thích từng bước, thay vì đẩy hết xuống phụ lục.
 3. **Không có biểu đồ coverage/DR theo thời gian** (RQ3 time-budget). Một đồ thị "DR vs T" và "coverage over time" sẽ minh chứng luận điểm đa-bước mạnh hơn nhiều so với mô tả chữ.
-4. **Thiếu phân tích FPR đúng cách**: hiện FPR là số bịa. Nên trình bày **FPR 2 mức** (bug-level ≈0% / instance-level strict 69.8%) như đã làm trong paper — đây là một **limitation trung thực, có giá trị**.
+4. **Thiếu phân tích FPR đúng cách**: hiện FPR là số bịa. Nên trình bày **FPR 2 mức** (bug-level ≈0% / instance-level strict 66.3%) như đã làm trong paper — đây là một **limitation trung thực, có giá trị**.
 5. **Thiếu mô tả "predicate-match" được xác định thế nào** (ai/cái gì quyết định một vi phạm "khớp root cause"?). Cần nêu tiêu chí khách quan, nếu không reviewer sẽ hỏi tính chủ quan.
 6. **Reproducibility chưa khớp**: §3.5.1 ghi version (revm 3.5.0, Rust 1.75…) cần đối chiếu **đúng repo**. Sai version trong mục reproducibility là tự mâu thuẫn với link GitHub.
 7. **Số RQ (3) so với tầm nhìn ban đầu (5 RQ)**: nếu thầy kỳ vọng RQ4 (zero-day) / RQ5 (cost) thì nên nói rõ lý do thu hẹp, hoặc bổ sung.
@@ -143,14 +143,14 @@ chỉnh cho nhất quán toán học** và **số liệu thực nghiệm phải 
 ## 7. CHECKLIST SỬA — ưu tiên từ trên xuống
 
 **🔴 Bắt buộc trước khi nộp (liêm chính số liệu):**
-- [ ] Thay **TTE 47s → 1.72s** (Tóm tắt, §4.3.3, Bảng 4.3).
+- [ ] Thay **TTE 47s → 1.66s** (Tóm tắt, §4.3.3, Bảng 4.3).
 - [ ] Thay **KB 51 → 48** ở MỌI vị trí (kể cả Alg.3, Phụ lục B).
 - [ ] Thay **GPT-4o → gpt-oss-120b/NVIDIA NIM** (hoặc Gemini nếu chốt), sửa cấu hình + chi phí.
-- [ ] **Viết lại Bảng 4.3 + §4.4 ablation** theo khung thật: DR bão hòa 12/12; −SE/−RAG sụp **coverage** (XCC 100%→2.6%, blocks→0) = hollow detection; −Sync **null trên detection**. Bỏ FPR bịa.
-- [ ] **Viết lại §4.6 XCC**: XCC_ATG=100%, XCC_S=66.1%; bỏ Pearson r=0.94 + baseline XCC bịa.
+- [ ] **Viết lại Bảng 4.3 + §4.4 ablation** theo khung thật: DR bão hòa 12/12; −SE/−RAG sụp **coverage** (XCC 96%→≤3%, blocks→0) = hollow detection; −Sync **null trên detection**. Bỏ FPR bịa.
+- [ ] **Viết lại §4.6 XCC**: XCC_ATG=96%, XCC_S=58.4%; bỏ Pearson r=0.94 + baseline XCC bịa.
 - [ ] **Viết lại §4.5 RQ3**: k phẳng, β phẳng, chỉ T tác động. Bỏ "đỉnh 91.7%".
 - [ ] Sửa **Bảng 4.2**: ItyFuzz/GPTScan **0/12 full sweep**, bỏ "smoke".
-- [ ] Thêm **FPR 2 mức** (≈0% bug / 69.8% instance) thay cho 4.2% bịa.
+- [ ] Thêm **FPR 2 mức** (≈0% bug / 66.3% instance) thay cho 4.2% bịa.
 - [ ] Bỏ/đo lại claim "**80% memory**" và "parallel execution".
 
 **🟠 Lỗi logic (sửa để chắc về toán):**
@@ -176,8 +176,8 @@ Báo cáo có **nền tảng tốt** (cấu trúc, related work, mô hình hóa 
 benchmark trung thực) — đủ chất cho một đồ án chuyên ngành **khá/giỏi** *nếu* sửa xong số liệu.
 Nhưng ở trạng thái hiện tại, **không thể nộp**: Chương 4 chứa **số liệu bịa và tự mâu thuẫn**
 (TTE 47s, KB 51, GPT-4o, ablation DR rớt, FPR 4.2%, XCC 78/72%, RQ3 đỉnh β) — đối lập với
-**dữ liệu thực nghiệm thật** đã đo (TTE 1.72s, KB 48, oss/Gemini, DR bão hòa + coverage là
-discriminator, FPR 2 mức, XCC 100/66.1%, RQ3 chỉ T tác động).
+**dữ liệu thực nghiệm thật** đã đo (TTE 1.66s, KB 48, oss/Gemini, DR bão hòa + coverage là
+discriminator, FPR 2 mức, XCC 96/58.4%, RQ3 chỉ T tác động).
 
 **Ưu tiên số 1:** đồng bộ toàn bộ Chương 4 với dữ liệu thật trong `latex/paper.tex` (đã sửa) —
 em chỉ cần "port" các con số đã sửa sang báo cáo tiếng Việt. **Ưu tiên số 2:** sửa 3 lỗi logic
