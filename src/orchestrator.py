@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
@@ -174,10 +176,16 @@ def run_pipeline(args: argparse.Namespace) -> None:
         _validate("hypotheses", hypotheses, strict=args.strict_schema)
 
         # ---- Step 3: Module 3 — Dual-Chain Fuzzing ------------------------
-        fuzzer_results = _run_fuzzer(
-            args=args,
+        fuzzer_atg_path, fuzzer_hypotheses_path = _prepare_fuzzer_inputs(
+            benchmark_dir=benchmark_dir,
             atg_path=atg_path,
             hypotheses_path=hypotheses_path,
+        )
+        fuzzer_results = _run_fuzzer(
+            args=args,
+            benchmark_dir=benchmark_dir,
+            atg_path=fuzzer_atg_path,
+            hypotheses_path=fuzzer_hypotheses_path,
             output_dir=output_dir,
             progress=progress,
         )
@@ -188,6 +196,8 @@ def run_pipeline(args: argparse.Namespace) -> None:
             "artifacts": {
                 "atg": str(atg_path),
                 "hypotheses": str(hypotheses_path),
+                "fuzzer_atg": str(fuzzer_atg_path),
+                "fuzzer_hypotheses": str(fuzzer_hypotheses_path),
             },
             "module1": {
                 "contracts_processed": len(contract_files),
@@ -219,9 +229,23 @@ def _validate(schema_name: str, payload: dict, *, strict: bool) -> None:
         validate_or_warn(payload, schema_name)
 
 
+def _prepare_fuzzer_inputs(
+    *, benchmark_dir: Path, atg_path: Path, hypotheses_path: Path
+) -> tuple[Path, Path]:
+    """Stage generated Module 1/2 artifacts inside the benchmark bundle."""
+    generated_dir = benchmark_dir / "generated_llm_outputs"
+    generated_dir.mkdir(parents=True, exist_ok=True)
+    fuzzer_atg_path = generated_dir / "atg.json"
+    fuzzer_hypotheses_path = generated_dir / "hypotheses.json"
+    shutil.copy2(atg_path, fuzzer_atg_path)
+    shutil.copy2(hypotheses_path, fuzzer_hypotheses_path)
+    return fuzzer_atg_path, fuzzer_hypotheses_path
+
+
 def _run_fuzzer(
     *,
     args: argparse.Namespace,
+    benchmark_dir: Path,
     atg_path: Path,
     hypotheses_path: Path,
     output_dir: Path,
@@ -240,6 +264,10 @@ def _run_fuzzer(
         print("[Module 3] Fuzzer binary not found, skipping execution.")
         return fuzzer_results
 
+    metadata_path = benchmark_dir / "metadata.json"
+    metadata = _load_metadata(metadata_path)
+    source_rpc, dest_rpc, source_block, dest_block = _resolve_fuzzer_runtime(metadata)
+
     task_fuzz = progress.add_task("[red]Module 3: Dual-chain fuzzing", total=args.runs)
     for run_id in range(args.runs):
         run_out = output_dir / f"results_run_{run_id + 1}.json"
@@ -249,10 +277,24 @@ def _run_fuzzer(
             str(atg_path),
             "--scenarios",
             str(hypotheses_path),
+            "--metadata",
+            str(metadata_path),
             "--budget",
             str(args.time_budget),
             "--output",
             str(run_out),
+            "--source-rpc",
+            source_rpc,
+            "--dest-rpc",
+            dest_rpc,
+            "--source-block",
+            str(source_block),
+            "--dest-block",
+            str(dest_block),
+            "--beta",
+            str(args.beta),
+            "--runs",
+            "1",
         ]
         try:
             subprocess.run(cmd, check=True)
@@ -267,6 +309,35 @@ def _run_fuzzer(
             progress.advance(task_fuzz)
 
     return fuzzer_results
+
+
+def _load_metadata(metadata_path: Path) -> dict:
+    if not metadata_path.exists():
+        raise FileNotFoundError(f"Missing benchmark metadata: {metadata_path}")
+    return json.loads(metadata_path.read_text(encoding="utf-8"))
+
+
+def _resolve_fuzzer_runtime(metadata: dict) -> tuple[str, str, int, int]:
+    """Resolve RPC URLs and concrete fork blocks for both EVM instances."""
+    source_env = (metadata.get("source_chain") or {}).get("rpc_env", "ETH_RPC_URL")
+    dest_env = (metadata.get("destination_chain") or {}).get("rpc_env", "ETH_RPC_URL")
+    source_rpc = os.getenv(source_env, "")
+    dest_rpc = os.getenv(dest_env, "")
+    if not source_rpc:
+        raise RuntimeError(f"Missing source RPC env var: {source_env}")
+    if not dest_rpc:
+        raise RuntimeError(f"Missing destination RPC env var: {dest_env}")
+
+    fork = metadata.get("fork") or {}
+    shared_block = int(fork.get("block_number") or 0)
+    source_block = int(fork.get("source_block_number") or shared_block)
+    dest_block = int(fork.get("destination_block_number") or shared_block)
+    if source_block <= 0 or dest_block <= 0:
+        raise RuntimeError(
+            "metadata.fork must provide positive source_block_number and "
+            "destination_block_number (or a shared block_number) before running Module 3"
+        )
+    return source_rpc, dest_rpc, source_block, dest_block
 
 
 if __name__ == "__main__":

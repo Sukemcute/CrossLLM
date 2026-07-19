@@ -7,8 +7,8 @@ Checks performed
 3. RPC connectivity for ``source_chain`` and ``destination_chain`` (skipped
    when the corresponding ``rpc_env`` variable is unset — useful for offline
    review).
-4. The configured ``fork.block_number`` exists on the source chain.
-5. Each entry in ``contracts.{name}.address`` has bytecode at the fork block
+4. The configured source and destination fork blocks exist on their respective chains.
+5. Each entry in ``contracts.{name}.address`` has bytecode at its chain's fork block
    (i.e. is a deployed contract — not an EOA placeholder).
 6. References URLs are reachable (HEAD request, max 3 to keep fast).
 
@@ -131,28 +131,28 @@ def _check_rpc_connectivity(metadata: dict, issues: list[str]) -> dict[str, Any]
 def _check_fork_block(
     metadata: dict, rpc_clients: dict[str, Any], issues: list[str]
 ) -> None:
-    fork = metadata.get("fork") or {}
-    block_number = fork.get("block_number")
-    if not block_number:
-        print("[fork] [skip] no fork.block_number declared")
-        return
+    for chain_field, block_number in _fork_blocks(metadata).items():
+        label = "source" if chain_field == "source_chain" else "destination"
+        if not block_number:
+            print(f"[fork {label}] [skip] no fork block declared")
+            continue
 
-    w3 = rpc_clients.get("source_chain")
-    if w3 is None:
-        print(f"[fork] [skip] source RPC unavailable, declared block={block_number}")
-        return
+        w3 = rpc_clients.get(chain_field)
+        if w3 is None:
+            print(f"[fork {label}] [skip] RPC unavailable, declared block={block_number}")
+            continue
 
-    try:
-        block = w3.eth.get_block(block_number)
-        print(f"[fork] block {block_number} exists, ts={block.timestamp}")
-    except Exception as exc:  # noqa: BLE001
-        issues.append(f"fork block {block_number} not found: {exc}")
+        try:
+            block = w3.eth.get_block(block_number)
+            print(f"[fork {label}] block {block_number} exists, ts={block.timestamp}")
+        except Exception as exc:  # noqa: BLE001
+            issues.append(f"{label} fork block {block_number} not found: {exc}")
 
 
 def _check_contract_addresses(
     metadata: dict, rpc_clients: dict[str, Any], issues: list[str]
 ) -> None:
-    block_number = (metadata.get("fork") or {}).get("block_number")
+    fork_blocks = _fork_blocks(metadata)
     contracts = metadata.get("contracts") or {}
     if not contracts:
         print("[code] [skip] no contracts declared")
@@ -184,8 +184,10 @@ def _check_contract_addresses(
         chain_hint = info.get("chain", "source")
         if "dest" in chain_hint:
             w3 = rpc_clients.get("destination_chain") or source_w3
+            block_number = fork_blocks["destination_chain"]
         else:
             w3 = source_w3
+            block_number = fork_blocks["source_chain"]
 
         if w3 is None:
             print(f"[code] [skip] {name} {addr}: RPC unavailable")
@@ -213,6 +215,16 @@ def _check_contract_addresses(
                 f"{name} {addr} has no bytecode — wrong address? "
                 f"(set is_eoa: true in metadata if intentional)"
             )
+
+
+def _fork_blocks(metadata: dict) -> dict[str, int]:
+    """Read per-chain fork blocks with legacy ``block_number`` fallback."""
+    fork = metadata.get("fork") or {}
+    shared = int(fork.get("block_number") or 0)
+    return {
+        "source_chain": int(fork.get("source_block_number") or shared),
+        "destination_chain": int(fork.get("destination_block_number") or shared),
+    }
 
 
 def _try_get_code(w3: Any, addr: str, block_number: int | None) -> tuple[Any, str]:
