@@ -170,6 +170,13 @@ pub struct CliArgs {
     #[arg(long, value_name = "FILE")]
     pub metadata: Option<PathBuf>,
 
+    /// Override the benchmark fixture directory used by compile-and-deploy
+    /// mode.  Patched-control campaigns pass
+    /// `benchmarks/<bridge>/contracts_patched` here; leaving it unset keeps
+    /// the default `benchmarks/<bridge>/contracts` directory.
+    #[arg(long, value_name = "DIR")]
+    pub contracts_dir: Option<PathBuf>,
+
     /// Detection algorithm. `bridgesentry` (default) runs the stock
     /// invariant checker; `xscope` runs the XScope re-implementation
     /// detector — see `docs/REIMPL_XSCOPE_SPEC.md`.
@@ -350,7 +357,16 @@ pub fn build_context_from_args(cli: CliArgs) -> Result<RuntimeContext> {
     // path above; reads `mapping.json` + `metadata.json` next to the
     // ATG to populate node→address resolution for the experiment
     // runner.
-    let contract_plan = load_contract_plan(&cli.atg.to_string_lossy(), &atg);
+    let mut contract_plan = load_contract_plan(&cli.atg.to_string_lossy(), &atg);
+    if let Some(dir) = cli.contracts_dir.as_ref() {
+        if !dir.is_dir() {
+            return Err(eyre::eyre!(
+                "--contracts-dir is not a directory: {}",
+                dir.display()
+            ));
+        }
+        contract_plan.contracts_dir = Some(dir.clone());
+    }
 
     Ok(RuntimeContext {
         config,
@@ -765,6 +781,7 @@ mod tests {
             max_snapshots: None,
             no_dynamic_snapshots: false,
             metadata: None,
+            contracts_dir: None,
             baseline_mode: BaselineMode::Bridgesentry,
             verbose: true,
         };
@@ -824,6 +841,7 @@ mod tests {
             max_snapshots: None,
             no_dynamic_snapshots: false,
             metadata: None,
+            contracts_dir: None,
             baseline_mode: BaselineMode::Bridgesentry,
             verbose: false,
         };
@@ -870,6 +888,7 @@ mod tests {
             max_snapshots: None,
             no_dynamic_snapshots: false,
             metadata: None,
+            contracts_dir: None,
             baseline_mode: BaselineMode::Bridgesentry,
             verbose: false,
         };
@@ -907,6 +926,7 @@ mod tests {
             max_snapshots: None,
             no_dynamic_snapshots: false,
             metadata: None,
+            contracts_dir: None,
             baseline_mode: BaselineMode::Bridgesentry,
             verbose: true,
         };
