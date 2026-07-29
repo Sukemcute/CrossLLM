@@ -1,10 +1,12 @@
 # BridgeSentry
 
-**LLM-Guided Vulnerability Discovery in Cross-Chain Bridges via Semantic Modeling and Synchronized Dual-Chain Fuzzing**
+**LLM-Guided Security Testing for Cross-Chain Bridges via Semantic Modeling and Synchronized Dual-Chain Fuzzing**
 
 ## Overview
 
-BridgeSentry is a framework for proactive vulnerability discovery in cross-chain blockchain bridges. It combines LLM-based semantic understanding with synchronized dual-chain dynamic testing to detect logic vulnerabilities that single-chain tools miss.
+BridgeSentry is a framework for cross-chain bridge security testing and known-incident reconstruction. It combines LLM-based semantic understanding with synchronized dual-chain dynamic testing to trigger and analyze bridge invariant violations that single-chain tools miss.
+
+Current paper results should be read as full-knowledge reconstruction of documented incidents, not zero-day discovery or benign-set false-positive evaluation. The knowledge base contains 48 exploit records. Some benchmark entries are not full executable replays: Wormhole is a non-EVM surrogate and GemPad is currently scenario-layer only.
 
 ### Pipeline
 
@@ -16,7 +18,7 @@ Bridge Source Code
 │  Module 1        │     │  Module 2        │     │  Module 3        │
 │  Semantic        │────▶│  RAG Attack      │────▶│  Dual-Chain      │
 │  Extraction      │     │  Scenario Gen    │     │  Fuzzing         │
-│  (LLM + ATG)    │     │  (51 exploits)   │     │  (Synced EVM)    │
+│  (LLM + ATG)    │     │  (48 records)    │     │  (Synced EVM)    │
 └──────────────────┘     └──────────────────┘     └──────────────────┘
                                                           │
                                                           ▼
@@ -44,7 +46,7 @@ CrossLLM/
 │   │   ├── invariant_synth.py      #   Protocol invariant synthesis
 │   │   └── prompts/                #   LLM prompt templates
 │   ├── module2_rag/                # Module 2: RAG Attack Scenario Generation
-│   │   ├── knowledge_base.py       #   51-exploit knowledge base manager
+│   │   ├── knowledge_base.py       #   48-record knowledge base manager
 │   │   ├── embedder.py             #   FAISS vector index for retrieval
 │   │   ├── scenario_gen.py         #   Attack scenario generator
 │   │   └── data/                   #   Exploit records (JSON)
@@ -92,14 +94,16 @@ cp .env.example .env
 
 ## Baselines
 
+The paper separates baseline status to avoid treating every row as a native end-to-end SOTA comparison.
+
 | Tool | Type | Venue |
 |------|------|-------|
-| ItyFuzz | Snapshot fuzzer (single-chain) | ISSTA 2023 |
-| SmartShot | Mutable-snapshot fuzzer | FSE 2025 |
-| VulSEye | Directed graybox fuzzer | IEEE TIFS 2025 |
-| SmartAxe | Static cross-chain analyzer | FSE 2024 |
-| GPTScan | LLM + static analysis | ICSE 2024 |
-| XScope | Rule-based detector | ASE 2022 |
+| ItyFuzz | Native external single-chain fuzzer | ISSTA 2023 |
+| GPTScan | Native external LLM + static analysis | ICSE 2024 |
+| SmartShot | Re-implemented guidance mode inside dual-EVM harness | FSE 2025 |
+| VulSEye | Re-implemented guidance mode inside dual-EVM harness | IEEE TIFS 2025 |
+| SmartAxe | Re-implemented Slither-based detector | FSE 2024 |
+| XScope | Re-implemented rule detector | ASE 2022 |
 
 ## References
 
