@@ -134,15 +134,10 @@ class InvariantSynthesizer:
         """Extract and validate the `invariants` array from the LLM response."""
         if not content:
             return []
-        try:
-            data = json.loads(content)
-        except json.JSONDecodeError:
-            # Some models wrap JSON in markdown fences — strip and retry.
-            stripped = content.strip().lstrip("```json").lstrip("```").rstrip("```")
-            try:
-                data = json.loads(stripped)
-            except json.JSONDecodeError:
-                return []
+        from src.common.llm_client import extract_json
+        data = extract_json(content)
+        if data is None:
+            return []
 
         raw = data.get("invariants") if isinstance(data, dict) else data
         if not isinstance(raw, list):

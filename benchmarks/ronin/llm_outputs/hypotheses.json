@@ -1,1532 +1,1888 @@
 {
-  "bridge_name": "ronin",
-  "scenarios": [
+ "bridge_name": "ronin",
+ "scenarios": [
+  {
+   "scenario_id": "ronin_compromised_key_unlock_01",
+   "target_invariant": "total_supply_matches_total_locked",
+   "vulnerability_class": "compromised_validator_keys",
+   "confidence": 0.9,
+   "description": "An attacker who has compromised a sufficient number of validator keys (e.g., 5 of 9) forges a withdrawal message. This allows them to call the unlock function on the source chain bridge contract, draining it of its locked assets without a corresponding burn event on the destination chain. This breaks the core asset conservation invariant, as the amount of locked collateral on the source chain no longer backs the total supply of wrapped tokens on the destination chain.",
+   "retrieved_exploits": [
+    "ronin_20220323",
+    "harmony_horizon_20220624",
+    "orbit_20231231"
+   ],
+   "actions": [
     {
-      "scenario_id": "ronin_replay_double_mint_001",
-      "target_invariant": "asset_conservation_total_locked_equals_minted_minus_fees",
-      "vulnerability_class": "replay_attack_missing_nonce_check",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "RoninBridgeManager",
-          "function": "lock",
-          "params": {
-            "token": "WrappedToken",
-            "amount": "1000e18",
-            "to": "0xAttacker"
-          },
-          "description": "User (attacker) locks 1000 WTK on source chain. Emits Deposit event with nonce N. State predicate: source.RoninBridgeManager.totalLocked(WrappedToken) == 1000e18",
-          "step": 1
-        },
-        {
-          "chain": "relay",
-          "contract": "RelayNode",
-          "function": "forwardDeposit",
-          "params": {
-            "nonce": "N",
-            "mode": "faithful"
-          },
-          "description": "Honest relay forwards the Deposit(N) to the destination chain.",
-          "step": 2
-        },
-        {
-          "chain": "ronin",
-          "contract": "RoninBridgeManager",
-          "function": "processDeposit",
-          "params": {
-            "nonce": "N"
-          },
-          "description": "Bridge manager on destination chain mints 1000 WTK to attacker (first mint). State predicate: destination.WrappedToken.totalMinted(WrappedToken) == 1000e18",
-          "step": 3
-        },
-        {
-          "chain": "relay",
-          "contract": "RelayNode",
-          "function": "forwardDeposit",
-          "params": {
-            "nonce": "N",
-            "mode": "replay"
-          },
-          "description": "Attacker-controlled relay re‑plays the same Deposit(N) using replay mode.",
-          "step": 4
-        },
-        {
-          "chain": "ronin",
-          "contract": "RoninBridgeManager",
-          "function": "processDeposit",
-          "params": {
-            "nonce": "N"
-          },
-          "description": "Bridge manager processes the replayed Deposit(N) again and mints another 1000 WTK to attacker (second mint). State predicate: destination.WrappedToken.totalMinted(WrappedToken) == 2000e18",
-          "step": 5
-        }
-      ],
-      "retrieved_exploits": [
-        "ronin_bridge_replay_2022"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User (attacker) locks 1000 WTK on source chain. Emits Deposit event with nonce N. State predicate: source.RoninBridgeManager.totalLocked(WrappedToken) == 1000e18"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Honest relay forwards the Deposit(N) to the destination chain."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Bridge manager on destination chain mints 1000 WTK to attacker (first mint). State predicate: destination.WrappedToken.totalMinted(WrappedToken) == 1000e18"
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "relay.message_count > 0",
-          "description": "Attacker-controlled relay re‑plays the same Deposit(N) using replay mode."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "step_5_executed",
-          "description": "Bridge manager processes the replayed Deposit(N) again and mints another 1000 WTK to attacker (second mint). State predicate: destination.WrappedToken.totalMinted(WrappedToken) == 2000e18"
-        }
-      ]
+     "action_id": 1,
+     "action_type": "contract_call",
+     "chain": "source",
+     "contract": "RoninBridgeManager",
+     "function": "lock(address,uint256)",
+     "parameters": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "200000000000000000000000"
+     },
+     "description": "Setup: Legitimate users have deposited a large amount of WETH (200,000) into the bridge, creating a valuable target for the attacker. This action establishes the initial state where totalLocked > 0.",
+     "step": 1,
+     "params": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "200000000000000000000000"
+     }
     },
     {
-      "scenario_id": "ronin_negative_total_locked_reentrancy_01",
-      "target_invariant": "asset_conservation_no_negative_total_locked",
-      "vulnerability_class": "reentrancy_unchecked_subtraction",
-      "confidence": 0.78,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock",
-          "params": {
-            "token": "0xMaliciousToken",
-            "amount": 100
-          },
-          "relay_mode": "faithful",
-          "waypoint": "RoninBridgeManager.totalLocked(0xMaliciousToken) == 100",
-          "step": 1,
-          "description": "Step 1"
-        },
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "unlock",
-          "params": {
-            "to": "0xAttacker",
-            "token": "0xMaliciousToken",
-            "amount": 100
-          },
-          "relay_mode": "faithful",
-          "waypoint": "RoninBridgeManager.totalLocked(0xMaliciousToken) == 100",
-          "step": 2,
-          "description": "Step 2"
-        },
-        {
-          "chain": "source",
-          "contract": "MaliciousToken",
-          "function": "transfer",
-          "params": {
-            "to": "0xAttacker",
-            "amount": 100
-          },
-          "relay_mode": "tampered",
-          "description": "During the first unlock, the token's transfer re‑enters RoninBridgeManager.unlock with the same parameters.",
-          "waypoint": "RoninBridgeManager.totalLocked(0xMaliciousToken) == 100",
-          "step": 3
-        },
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "unlock",
-          "params": {
-            "to": "0xAttacker",
-            "token": "0xMaliciousToken",
-            "amount": 100
-          },
-          "relay_mode": "tampered",
-          "description": "Second (re‑entrant) unlock call executes after the first, causing totalLocked to be decremented twice.",
-          "waypoint": "RoninBridgeManager.totalLocked(0xMaliciousToken) == -100",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "multichain_20220118",
-        "fegtoken_20240220",
-        "bnbbridge_20221007"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 100",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "Step 2"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "During the first unlock, the token's transfer re‑enters RoninBridgeManager.unlock with the same parameters."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "Second (re‑entrant) unlock call executes after the first, causing totalLocked to be decremented twice."
-        }
-      ]
+     "action_id": 2,
+     "action_type": "waypoint",
+     "name": "BridgeFunded",
+     "predicate": "RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) >= 200000e18",
+     "step": 2,
+     "chain": "destination",
+     "params": {},
+     "description": "Step 2"
     },
     {
-      "scenario_id": "ronin_mint_overflow_exploit_001",
-      "target_invariant": "asset_conservation_mint_increases_total_minted",
-      "vulnerability_class": "integer_overflow",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address,uint256)",
-          "params": {
-            "token": "0x1111111111111111111111111111111111111111",
-            "amount": 1
-          },
-          "description": "Honest user locks 1 WrappedToken; totalLocked[WrappedToken] becomes 1.",
-          "step": 1
-        },
-        {
-          "chain": "destination",
-          "contract": "WrappedToken",
-          "function": "mint(address,uint256)",
-          "params": {
-            "to": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-            "amount": 1000
-          },
-          "relay_mode": "tampered",
-          "state_predicates_before": [
-            "totalMinted[0x1111111111111111111111111111111111111111]_before == 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffdf"
-          ],
-          "state_predicates_after": [
-            "totalMinted[0x1111111111111111111111111111111111111111]_after == 0x1f4"
-          ],
-          "description": "Relay manipulates the lock event, calling mint with amount 1000 while totalMinted is near uint256 max, causing overflow; totalMinted after mint does NOT equal before + amount.",
-          "step": 2
-        }
-      ],
-      "retrieved_exploits": [
-        "thorchain_3_xscope",
-        "thorchain_2_xscope",
-        "thorchain_1_xscope"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Honest user locks 1 WrappedToken; totalLocked[WrappedToken] becomes 1."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Relay manipulates the lock event, calling mint with amount 1000 while totalMinted is near uint256 max, causing overflow; totalMinted after mint does NOT equal before + amount."
-        }
-      ]
+     "action_id": 3,
+     "action_type": "contract_call",
+     "chain": "source",
+     "contract": "RoninBridgeManager",
+     "function": "unlock(address,address,uint256)",
+     "parameters": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "recipient": "0xATTACKER_CONTROLLED_ADDRESS",
+      "amount": "173600000000000000000000"
+     },
+     "description": "Attack: The attacker, having compromised the validator multisig, directly calls the internal unlock function. This bypasses the need for a public-facing withdrawal function with signature verification, as they effectively *are* the contract's trusted authority. This drains 173,600 WETH from the bridge's reserves.",
+     "notes": "This models the core logic of the Ronin exploit. The ATG condition `require(msg.sender == address(this))` on `unlock` implies it's called via a trusted, internal mechanism controlled by validators. Compromising the validators gives the attacker control of this mechanism.",
+     "step": 3,
+     "params": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "recipient": "0xATTACKER_CONTROLLED_ADDRESS",
+      "amount": "173600000000000000000000"
+     }
     },
     {
-      "scenario_id": "ronin_unlock_totalLocked_tamper_001",
-      "target_invariant": "asset_conservation_unlock_decreases_total_locked",
-      "vulnerability_class": "relay_tampering",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address,uint256)",
-          "params": {
-            "token": "WrappedToken",
-            "amount": 1000,
-            "to": "Attacker"
-          },
-          "description": "Attacker (User) locks 1,000 WrappedToken on the source chain. Bridge manager records totalLocked[WrappedToken] = 1,000.",
-          "step": 1
-        },
-        {
-          "chain": "relay",
-          "contract": "RelayNode",
-          "function": "forwardLockEvent(bytes)",
-          "params": {
-            "originalPayload": "0x... (lock call data)",
-            "tamperedPayload": "0x... (unlock call data with amount=0)"
-          },
-          "relay_mode": "tampered",
-          "description": "Compromised relay rewrites the payload that will be used for the unlock on the destination chain, setting the amount field to 0 while preserving the original recipient address.",
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "RoninBridgeManager",
-          "function": "unlock(address,address,uint256)",
-          "params": {
-            "token": "WrappedToken",
-            "to": "Attacker",
-            "amount": 0
-          },
-          "description": "Bridge manager processes the tampered unlock call. Due to a bug it mints the originally locked 1,000 WrappedToken to Attacker but only subtracts the tampered amount (0) from totalLocked.",
-          "step": 3
-        }
-      ],
-      "state_predicates": [
-        "source.RoninBridgeManager.totalLocked[WrappedToken] == 1000   // after lock",
-        "destination.RoninBridgeManager.totalLocked[WrappedToken] == 1000   // after tampered unlock (should be 0)",
-        "WrappedToken.balanceOf(Attacker) == 1000   // attacker received minted tokens"
-      ],
-      "retrieved_exploits": [
-        "chainswap_20210711"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker (User) locks 1,000 WrappedToken on the source chain. Bridge manager records totalLocked[WrappedToken] = 1,000."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Compromised relay rewrites the payload that will be used for the unlock on the destination chain, setting the amount field to 0 while preserving the original recipient address."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Bridge manager processes the tampered unlock call. Due to a bug it mints the originally locked 1,000 WrappedToken to Attacker but only subtracts the tampered amount (0) from totalLocked."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_reentrancy_transfer_totalSupply_break_001",
-      "target_invariant": "asset_conservation_transfer_preserves_total_supply",
-      "vulnerability_class": "reentrancy_via_ERC777_hook",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "MaliciousRecipient",
-          "function": "constructor",
-          "params": {
-            "wrappedToken": "0xToken",
-            "attacker": "0xAttacker"
-          },
-          "description": "Deploy a contract that implements the ERC777 `tokensReceived` hook. The hook calls `WrappedToken.mint(attacker, 1000e18)` when invoked.",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "WrappedToken",
-          "function": "transfer",
-          "params": {
-            "to": "0xMaliciousRecipient",
-            "amount": "1e18"
-          },
-          "description": "Attacker (0xAttacker) transfers 1 token to the malicious contract. The ERC777 implementation triggers `tokensReceived` on the recipient.",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "MaliciousRecipient",
-          "function": "tokensReceived",
-          "params": {
-            "operator": "0xAttacker",
-            "from": "0xAttacker",
-            "to": "0xMaliciousRecipient",
-            "amount": "1e18",
-            "data": "0x",
-            "operatorData": "0x"
-          },
-          "description": "During the transfer, the hook re‑enters the token contract and calls `mint(0xAttacker, 1000e18)`, increasing totalSupply.",
-          "step": 3
-        },
-        {
-          "chain": "source",
-          "contract": "WrappedToken",
-          "function": "totalSupply",
-          "params": {},
-          "description": "State predicate after the transfer: `totalSupply_after == totalSupply_before + 1000e18`.",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "erc777_reentrancy_2022"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Deploy a contract that implements the ERC777 `tokensReceived` hook. The hook calls `WrappedToken.mint(attacker, 1000e18)` when invoked."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker (0xAttacker) transfers 1 token to the malicious contract. The ERC777 implementation triggers `tokensReceived` on the recipient."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "During the transfer, the hook re‑enters the token contract and calls `mint(0xAttacker, 1000e18)`, increasing totalSupply."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "State predicate after the transfer: `totalSupply_after == totalSupply_before + 1000e18`."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_auth_lock_bypass_001",
-      "target_invariant": "authorization_lock_token_must_be_registered",
-      "vulnerability_class": "authorization_bypass",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "registerToken(address)",
-          "params": {
-            "token": "0xDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEf"
-          },
-          "description": "Attacker (owner‑key compromised) registers a malicious ERC777 token. State predicate after execution: `registered[0xDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEf] == true`.",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address,uint256)",
-          "params": {
-            "token": "0xDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEf",
-            "amount": "1000"
-          },
-          "description": "User initiates a lock of 1,000 units of the malicious token. The bridge manager checks `registered[token] == true` (passes). During the internal `transferFrom` call the ERC777 token triggers its `tokensReceived` hook.",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "setRegistered(address,bool)",
-          "params": {
-            "token": "0xDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEf",
-            "value": false
-          },
-          "description": "Re‑entered from `MaliciousToken.tokensReceived`. The hook calls `setRegistered` to flip the registration flag to false. State predicate after execution: `registered[0xDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEf] == false` while `totalLocked[0xDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEf] == 1000`.",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "anyswap_xscope"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker (owner‑key compromised) registers a malicious ERC777 token. State predicate after execution: `registered[0xDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEf] == true`."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "User initiates a lock of 1,000 units of the malicious token. The bridge manager checks `registered[token] == true` (passes). During the internal `transferFrom` call the ERC777 token triggers its `tokensReceived` hook."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Re‑entered from `MaliciousToken.tokensReceived`. The hook calls `setRegistered` to flip the registration flag to false. State predicate after execution: `registered[0xDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEf] == false` while `totalLocked[0xDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEf] == 1000`."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_unlock_reentrancy_via_erc777_hook",
-      "target_invariant": "authorization_unlock_only_by_bridge_manager",
-      "vulnerability_class": "reentrancy_via_token_hook",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "AttackerContract",
-          "function": "constructor(address manager, address token)",
-          "params": {
-            "manager": "0xBridgeManagerAddress",
-            "token": "0xWrappedTokenAddress"
-          },
-          "description": "Deploy malicious ERC777‑compatible contract that registers as the recipient of minted tokens and implements `tokensReceived` to re‑enter `RoninBridgeManager.unlock`.",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "User",
-          "function": "lock(address token, uint256 amount)",
-          "params": {
-            "token": "0xWrappedTokenAddress",
-            "amount": 1000
-          },
-          "description": "User (attacker) calls the legitimate lock function on `RoninBridgeManager`, creating a lockId and emitting the deposit event.",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "unlock(address to, address token, uint256 amount)",
-          "params": {
-            "to": "AttackerContract",
-            "token": "0xWrappedTokenAddress",
-            "amount": 1000
-          },
-          "description": "Bridge manager processes the lock and calls `unlock`, which internally invokes `WrappedToken.mint(AttackerContract, 1000)`. The mint triggers `tokensReceived` on `AttackerContract`.",
-          "step": 3
-        },
-        {
-          "chain": "source",
-          "contract": "AttackerContract",
-          "function": "tokensReceived(address operator, address from, uint256 amount, bytes data, bytes operatorData)",
-          "params": {
-            "operator": "RoninBridgeManager",
-            "from": "0xZeroAddress",
-            "amount": 1000,
-            "data": "0x",
-            "operatorData": "0x"
-          },
-          "description": "Re‑entrancy hook calls `RoninBridgeManager.unlock(AttackerContract, WrappedToken, 1000)` directly. `msg.sender` is now `AttackerContract`, violating the invariant `msg.sender == address(this)`.",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "ronin_20220323",
-        "meterio_20220205"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Deploy malicious ERC777‑compatible contract that registers as the recipient of minted tokens and implements `tokensReceived` to re‑enter `RoninBridgeManager.unlock`."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "User (attacker) calls the legitimate lock function on `RoninBridgeManager`, creating a lockId and emitting the deposit event."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Bridge manager processes the lock and calls `unlock`, which internally invokes `WrappedToken.mint(AttackerContract, 1000)`. The mint triggers `tokensReceived` on `AttackerContract`."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Re‑entrancy hook calls `RoninBridgeManager.unlock(AttackerContract, WrappedToken, 1000)` directly. `msg.sender` is now `AttackerContract`, violating the invariant `msg.sender == address(this)`."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_unlock_insufficient_locked_replay",
-      "target_invariant": "authorization_unlock_requires_sufficient_locked",
-      "vulnerability_class": "relay_tampering_logic_bug",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address,uint256)",
-          "params": {
-            "token": "WrappedToken",
-            "amount": 10
-          },
-          "description": "Honest user (attacker) locks 10 WrappedToken. Bridge updates totalLocked[WrappedToken] to 10.",
-          "waypoint": "RoninBridgeManager.totalLocked[WrappedToken] == 10",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "unlock(address,address,uint256)",
-          "params": {
-            "token": "WrappedToken",
-            "to": "Attacker",
-            "amount": 15
-          },
-          "relay_mode": "tampered",
-          "description": "Attacker submits a tampered relay message that forces the bridge manager to call unlock with amount 15 (> totalLocked). The bridge manager’s internal check `require(totalLocked[token] >= amount)` is bypassed due to malformed calldata that skips the check.",
-          "precondition": "RoninBridgeManager.totalLocked[WrappedToken] == 10",
-          "postcondition": "RoninBridgeManager.totalLocked[WrappedToken] == -5  // underflow in unchecked subtraction, violating invariant",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "WrappedToken",
-          "function": "mint(address,uint256)",
-          "params": {
-            "to": "Attacker",
-            "amount": 15
-          },
-          "description": "Unlock internally calls mint on WrappedToken, crediting the attacker with 15 tokens despite only 10 being locked.",
-          "waypoint": "WrappedToken.balanceOf[Attacker] == 15",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "ronin_20220323",
-        "bnbbridge_20221007"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Honest user (attacker) locks 10 WrappedToken. Bridge updates totalLocked[WrappedToken] to 10."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker submits a tampered relay message that forces the bridge manager to call unlock with amount 15 (> totalLocked). The bridge manager’s internal check `require(totalLocked[token] >= amount)` is bypassed due to malformed calldata that skips the check."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Unlock internally calls mint on WrappedToken, crediting the attacker with 15 tokens despite only 10 being locked."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_nonce_replay_mint",
-      "target_invariant": "uniqueness_nonce_used_once",
-      "vulnerability_class": "missing_access_control",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address,uint256)",
-          "params": {
-            "to": "0xAttacker",
-            "amount": "1000000000000000000000"
-          },
-          "description": "Attacker (as user) locks WrappedToken, emitting deposit nonce N.",
-          "state_predicate": "processedNonce[N] == false && totalLocked[WrappedToken] == 1000000000000000000000",
-          "step": 1
-        },
-        {
-          "chain": "destination",
-          "contract": "WrappedToken",
-          "function": "mint(address,uint256)",
-          "params": {
-            "to": "0xAttacker",
-            "amount": "1000000000000000000000"
-          },
-          "relay_mode": "faithful",
-          "description": "Attacker calls mint directly, bypassing the bridge manager’s nonce check.",
-          "state_predicate": "totalMinted[WrappedToken] == 1000000000000000000000 && processedNonce[N] == false",
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "WrappedToken",
-          "function": "mint(address,uint256)",
-          "params": {
-            "to": "0xAttacker",
-            "amount": "1000000000000000000000"
-          },
-          "relay_mode": "replay",
-          "description": "Attacker replays the same mint call (same nonce) a second time.",
-          "state_predicate": "totalMinted[WrappedToken] == 2000000000000000000000 && processedNonce[N] == false",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "ronin_exploit_2022",
-        "wormhole_replay_2021"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker (as user) locks WrappedToken, emitting deposit nonce N."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker calls mint directly, bypassing the bridge manager’s nonce check."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker replays the same mint call (same nonce) a second time."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_uniqueness_lock_reentrancy_01",
-      "target_invariant": "uniqueness_lock_id_processed_once",
-      "vulnerability_class": "reentrancy_due_to_state_update_order",
-      "confidence": 0.85,
-      "actions": [
-        {
-          "step_id": "a1",
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address token, uint256 amount)",
-          "params": {
-            "token": "0xTokenAddress",
-            "amount": 1000
-          },
-          "description": "Honest user locks 1,000 WrappedToken. lockId = keccak256(user, token, amount, block.timestamp).",
-          "state_predicates_before": [
-            "totalLocked[0xTokenAddress] == 0"
-          ],
-          "state_predicates_after": [
-            "totalLocked[0xTokenAddress] == 1000",
-            "processedLockId[lockId] == false"
-          ],
-          "step": 1
-        },
-        {
-          "step_id": "a2",
-          "chain": "source",
-          "contract": "MaliciousWrappedToken",
-          "function": "mint(address to, uint256 amount)",
-          "params": {
-            "to": "0xAttacker",
-            "amount": 1000
-          },
-          "description": "Attacker has previously replaced the legitimate WrappedToken with a malicious ERC777‑compatible token that implements `tokensReceived` and calls back into the bridge manager.",
-          "state_predicates_before": [
-            "processedLockId[lockId] == false"
-          ],
-          "state_predicates_after": [
-            "balanceOf[0xAttacker] == 1000"
-          ],
-          "step": 2
-        },
-        {
-          "step_id": "a3",
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "unlock(address user, address token, uint256 amount)",
-          "params": {
-            "user": "0xAttacker",
-            "token": "0xTokenAddress",
-            "amount": 1000
-          },
-          "description": "Relay (tampered mode) forwards an unlock message. Inside `unlock` the contract first calls `WrappedToken.mint` (which triggers `tokensReceived` on the malicious token). The callback re‑enters `RoninBridgeManager.unlock` with the same `lockId` before `processedLockId[lockId]` is set.",
-          "relay_mode": "tampered",
-          "state_predicates_before": [
-            "processedLockId[lockId] == false",
-            "totalLocked[0xTokenAddress] >= 1000"
-          ],
-          "state_predicates_after": [
-            "processedLockId[lockId] == false",
-            " // still false because the write occurs after the external call",
-            "balanceOf[0xAttacker] == 2000",
-            " // attacker received tokens twice"
-          ],
-          "step": 3
-        },
-        {
-          "step_id": "a4",
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "unlock(address user, address token, uint256 amount)",
-          "params": {
-            "user": "0xAttacker",
-            "token": "0xTokenAddress",
-            "amount": 1000
-          },
-          "description": "A second unlock call (still part of the same batch) executes after the re‑entrancy, again minting 1,000 tokens. Because `processedLockId[lockId]` was never set, the invariant is violated.",
-          "relay_mode": "tampered",
-          "state_predicates_before": [
-            "processedLockId[lockId] == false"
-          ],
-          "state_predicates_after": [
-            "processedLockId[lockId] == false",
-            "balanceOf[0xAttacker] == 3000"
-          ],
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "wormhole_reentrancy_2022",
-        "poly_network_fake_deposit_2021"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Honest user locks 1,000 WrappedToken. lockId = keccak256(user, token, amount, block.timestamp)."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker has previously replaced the legitimate WrappedToken with a malicious ERC777‑compatible token that implements `tokensReceived` and calls back into the bridge manager."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Relay (tampered mode) forwards an unlock message. Inside `unlock` the contract first calls `WrappedToken.mint` (which triggers `tokensReceived` on the malicious token). The callback re‑enters `RoninBridgeManager.unlock` with the same `lockId` before `processedLockId[lockId]` is set."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "A second unlock call (still part of the same batch) executes after the re‑entrancy, again minting 1,000 tokens. Because `processedLockId[lockId]` was never set, the invariant is violated."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_timeliness_timestamp_missing",
-      "target_invariant": "timeliness_lock_timestamp_set_on_lock",
-      "vulnerability_class": "relay_tampering_missing_timestamp",
-      "confidence": 0.78,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address,uint256)",
-          "params": {
-            "token": "0xDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEf",
-            "amount": 1000
-          },
-          "description": "User (attacker) locks a registered malicious token. The lock event emits lockId but the contract defers setting lockTimestamp until the relay processes the event.",
-          "step": 1
-        },
-        {
-          "chain": "relay",
-          "contract": "RelayNode",
-          "function": "processLockEvent(uint256)",
-          "params": {
-            "lockId": "<emitted_lockId>"
-          },
-          "mode": "tampered",
-          "description": "Attacker‑controlled relay node processes the lock event but deliberately skips the internal call that writes lockTimestamp[lockId] = block.timestamp, leaving the timestamp at its default value (0).",
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "RoninBridgeManager",
-          "function": "unlock(address,address,uint256)",
-          "params": {
-            "to": "0xAttaCkerAddRess000000000000000000000000",
-            "token": "0xDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEfDeAdBeEf",
-            "amount": 1000
-          },
-          "description": "Attacker calls unlock using the same lockId. The invariant `lockTimestamp[lockId] == block.timestamp at lock time` is violated because lockTimestamp[lockId] == 0.",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "qubit_20220127"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User (attacker) locks a registered malicious token. The lock event emits lockId but the contract defers setting lockTimestamp until the relay processes the event."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Attacker‑controlled relay node processes the lock event but deliberately skips the internal call that writes lockTimestamp[lockId] = block.timestamp, leaving the timestamp at its default value (0)."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker calls unlock using the same lockId. The invariant `lockTimestamp[lockId] == block.timestamp at lock time` is violated because lockTimestamp[lockId] == 0."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_timeliness_refund_early_001",
-      "target_invariant": "timeliness_refund_allowed_after_timeout",
-      "vulnerability_class": "relay_tampering_timestamp_manipulation",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address,uint256)",
-          "params": {
-            "token": "0xAaBbCcDdEeFf0011223344556677889900AaBbCc",
-            "amount": "1000000000000000000"
-          },
-          "description": "Honest user deposits 1 WETH to the bridge; lockId is emitted and lockTimestamp[lockId] is set to current block.timestamp.",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "RelayValidatorNode",
-          "function": "setLockTimestamp(uint256,uint256)",
-          "params": {
-            "lockId": "<lockId_from_step_1>",
-            "newTimestamp": "block.timestamp - 86400"
-          },
-          "relay_mode": "tampered",
-          "description": "Compromised validator (off‑chain relay) submits a tampered message that overwrites the stored lockTimestamp for the lockId with a value 24 h in the past.",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "refund(uint256)",
-          "params": {
-            "lockId": "<lockId_from_step_1>"
-          },
-          "description": "Attacker (original depositor) calls refund before the legitimate timeout; the check `block.timestamp >= lockTimestamp[lockId] + lockTimeout` now passes because lockTimestamp was artificially back‑dated.",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "ronin_20220323",
-        "multichain_20220118"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Honest user deposits 1 WETH to the bridge; lockId is emitted and lockTimestamp[lockId] is set to current block.timestamp."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Compromised validator (off‑chain relay) submits a tampered message that overwrites the stored lockTimestamp for the lockId with a value 24 h in the past."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker (original depositor) calls refund before the legitimate timeout; the check `block.timestamp >= lockTimestamp[lockId] + lockTimeout` now passes because lockTimestamp was artificially back‑dated."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_timeliness_bypass_unlock",
-      "target_invariant": "timeliness_cannot_unlock_before_timeout_if_no_relay",
-      "vulnerability_class": "missing_relay_check",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock",
-          "params": {
-            "token": "WrappedToken",
-            "amount": 1000
-          },
-          "description": "User calls lock(address token, uint256 amount). After execution: lockId = keccak256(user, token, amount, block.timestamp); lockTimestamp[lockId] == block.timestamp (T0); totalLocked[WrappedToken] += 1000; verifiedRelay[anyMessageId] == false.",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "unlock",
-          "params": {
-            "to": "User",
-            "token": "WrappedToken",
-            "amount": 1000
-          },
-          "description": "User calls unlock(address to, address token, uint256 amount) at block.timestamp = T0 + 300 (5 minutes) < lockTimestamp[lockId] + lockTimeout. No relay message is submitted, so verifiedRelay[messageId] == false. The contract lacks the required check, allowing the unlock to succeed. State after execution: totalLocked[WrappedToken] -= 1000; WrappedToken balance of User += 1000.",
-          "step": 2
-        }
-      ],
-      "retrieved_exploits": [
-        "ronin_20220323"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "sourceRouter.totalLocked() >= 1000",
-          "description": "User calls lock(address token, uint256 amount). After execution: lockId = keccak256(user, token, amount, block.timestamp); lockTimestamp[lockId] == block.timestamp (T0); totalLocked[WrappedToken] += 1000; verifiedRelay[anyMessageId] == false."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
-          "description": "User calls unlock(address to, address token, uint256 amount) at block.timestamp = T0 + 300 (5 minutes) < lockTimestamp[lockId] + lockTimeout. No relay message is submitted, so verifiedRelay[messageId] == false. The contract lacks the required check, allowing the unlock to succeed. State after execution: totalLocked[WrappedToken] -= 1000; WrappedToken balance of User += 1000."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_timeliness_refund_state_not_cleared_01",
-      "target_invariant": "timeliness_refund_clears_lock_state",
-      "vulnerability_class": "timeliness_state_not_cleared",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address,uint256)",
-          "params": {
-            "token": "WrappedToken",
-            "amount": 1000
-          },
-          "description": "User deposits 1,000 WrappedToken. Bridge records lockId = 0xabc..., sets lockTimestamp[0xabc...] = block.timestamp and processedLockId[0xabc...] = false.",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "setLockTimeout(uint256)",
-          "params": {
-            "timeout": 86400
-          },
-          "description": "Attacker (owner) ensures lockTimeout = 1 day. No state change to lockId mappings.",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "refund(uint256)",
-          "params": {
-            "lockId": "0xabc..."
-          },
-          "description": "After >1 day passes (block.timestamp >= lockTimestamp[0xabc...] + lockTimeout), attacker calls refund. The function transfers the locked amount back to the user but **fails to delete** processedLockId[0xabc...] and lockTimestamp[0xabc...].",
-          "waypoints": [
-            "processedLockId[0xabc...] == true",
-            "lockTimestamp[0xabc...] != 0"
-          ],
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "ronin_20220323"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User deposits 1,000 WrappedToken. Bridge records lockId = 0xabc..., sets lockTimestamp[0xabc...] = block.timestamp and processedLockId[0xabc...] = false."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker (owner) ensures lockTimeout = 1 day. No state change to lockId mappings."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "After >1 day passes (block.timestamp >= lockTimestamp[0xabc...] + lockTimeout), attacker calls refund. The function transfers the locked amount back to the user but **fails to delete** processedLockId[0xabc...] and lockTimestamp[0xabc...]."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_relay_signature_tamper_001",
-      "target_invariant": "authorization_relay_signature_verified",
-      "vulnerability_class": "relay_signature_skipping",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address,uint256)",
-          "params": {
-            "token": "WrappedToken",
-            "amount": "1000000000000000000"
-          },
-          "description": "Honest user locks 1 WrappedToken, causing the bridge to emit an off‑chain lock event and create a unique messageId M.",
-          "state_predicate": "totalLocked[WrappedToken] == 1000000000000000000",
-          "step": 1
-        },
-        {
-          "chain": "relay",
-          "contract": "RoninRelay",
-          "function": "forceSetVerified(uint256,bool)",
-          "params": {
-            "messageId": "M",
-            "verified": true
-          },
-          "mode": "tampered",
-          "description": "Attacker calls an unprotected admin helper that directly writes verifiedRelay[M] = true, bypassing the multi‑sig validator verification routine.",
-          "state_predicate": "verifiedRelay[M] == true",
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "RoninBridgeManager",
-          "function": "unlock(address,address,uint256)",
-          "params": {
-            "to": "Attacker",
-            "token": "WrappedToken",
-            "amount": "5000000000000000000"
-          },
-          "description": "Bridge manager processes the unlock request for messageId M. The require(verifiedRelay[M]) check passes, but the signature was never validated, allowing the attacker to mint 5 WrappedToken.",
-          "state_predicate": "balanceOf[Attacker][WrappedToken] >= 5000000000000000000",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "anyswap_xscope",
-        "bnbbridge_20221007"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Honest user locks 1 WrappedToken, causing the bridge to emit an off‑chain lock event and create a unique messageId M."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Attacker calls an unprotected admin helper that directly writes verifiedRelay[M] = true, bypassing the multi‑sig validator verification routine."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Bridge manager processes the unlock request for messageId M. The require(verifiedRelay[M]) check passes, but the signature was never validated, allowing the attacker to mint 5 WrappedToken."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_replay_unlock_msgid_001",
-      "target_invariant": "uniqueness_message_id_processed_once",
-      "vulnerability_class": "message_replay",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address,uint256)",
-          "params": {
-            "token": "WrappedToken",
-            "amount": 1000
-          },
-          "description": "User deposits 1000 WrappedToken. Bridge emits a relay message with identifier `msgId` and records `processedMessage[msgId] == false`.",
-          "state_predicates": [
-            "processedMessage[msgId] == false"
-          ],
-          "step": 1
-        },
-        {
-          "chain": "destination",
-          "contract": "RoninBridgeManager",
-          "function": "unlock(address,address,uint256)",
-          "params": {
-            "to": "User",
-            "token": "WrappedToken",
-            "amount": 1000,
-            "msgId": "msgId"
-          },
-          "description": "Honest relay forwards the unlock instruction. Bridge processes the message, mints 1000 WrappedToken to User, sets `processedMessage[msgId] = true`.",
-          "relay_mode": "faithful",
-          "state_predicates": [
-            "processedMessage[msgId] == true",
-            "totalLocked[WrappedToken]_after == totalLocked[WrappedToken]_before - 1000",
-            "totalMinted[WrappedToken]_after == totalMinted[WrappedToken]_before + 1000"
-          ],
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "RoninBridgeManager",
-          "function": "unlock(address,address,uint256)",
-          "params": {
-            "to": "Attacker",
-            "token": "WrappedToken",
-            "amount": 1000,
-            "msgId": "msgId"
-          },
-          "description": "Attacker re‑plays the same unlock message (same `msgId`) using a malicious contract that calls `unlock` directly. Because the bridge does not correctly check `processedMessage[msgId]`, the call succeeds a second time, minting an extra 1000 WrappedToken.",
-          "relay_mode": "replay",
-          "state_predicates": [
-            "processedMessage[msgId] == true",
-            "totalMinted[WrappedToken]_after == totalMinted[WrappedToken]_before + 1000"
-          ],
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "wormhole_double_spend",
-        "poly_network_replay"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User deposits 1000 WrappedToken. Bridge emits a relay message with identifier `msgId` and records `processedMessage[msgId] == false`."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Honest relay forwards the unlock instruction. Bridge processes the message, mints 1000 WrappedToken to User, sets `processedMessage[msgId] = true`."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker re‑plays the same unlock message (same `msgId`) using a malicious contract that calls `unlock` directly. Because the bridge does not correctly check `processedMessage[msgId]`, the call succeeds a second time, minting an extra 1000 WrappedToken."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_fee_underflow_replay_01",
-      "target_invariant": "asset_conservation_fee_non_negative",
-      "vulnerability_class": "replay_attack_fee_underflow",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address,uint256)",
-          "params": {
-            "token": "WrappedToken",
-            "amount": 1000
-          },
-          "description": "User locks 1,000 WrappedToken; bridge records totalLocked += 1000 and totalFees += fee (feeRate = 1% → 10).",
-          "state_predicates": [
-            "totalLocked[WrappedToken] == 1000",
-            "totalFees[WrappedToken] == 10"
-          ],
-          "step": 1
-        },
-        {
-          "chain": "relay",
-          "contract": "BridgeRelay",
-          "function": "forwardLock(bytes)",
-          "params": {
-            "lockProof": "0xdeadbeef..."
-          },
-          "relay_mode": "faithful",
-          "description": "Relay forwards the lock proof to the destination chain without modification.",
-          "state_predicates": [
-            "relay.lastForwardedProof == 0xdeadbeef..."
-          ],
-          "step": 2
-        },
-        {
-          "chain": "destination",
-          "contract": "RoninBridgeManager",
-          "function": "unlock(address,address,uint256)",
-          "params": {
-            "token": "WrappedToken",
-            "to": "User",
-            "amount": 1000
-          },
-          "description": "Bridge manager processes the lock proof, mints 990 tokens to the user (fee 10 retained) and decreases totalLocked.",
-          "state_predicates": [
-            "totalLocked[WrappedToken] == 0",
-            "totalFees[WrappedToken] == 10"
-          ],
-          "step": 3
-        },
-        {
-          "chain": "destination",
-          "contract": "RoninBridgeManager",
-          "function": "unlock(address,address,uint256)",
-          "params": {
-            "token": "WrappedToken",
-            "to": "Attacker",
-            "amount": 1000
-          },
-          "relay_mode": "replay",
-          "description": "Attacker replays the same lock identifier; bridge manager does not check processedLockId, causing a second unlock. The internal fee accounting subtracts the fee again, resulting in totalFees = 10 - 10 - 10 = -10.",
-          "state_predicates": [
-            "totalLocked[WrappedToken] == 0",
-            "totalFees[WrappedToken] == -10",
-            "totalFees[WrappedToken] < 0"
-          ],
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "ronin_2022_fee_underflow"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User locks 1,000 WrappedToken; bridge records totalLocked += 1000 and totalFees += fee (feeRate = 1% → 10)."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Relay forwards the lock proof to the destination chain without modification."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Bridge manager processes the lock proof, mints 990 tokens to the user (fee 10 retained) and decreases totalLocked."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker replays the same lock identifier; bridge manager does not check processedLockId, causing a second unlock. The internal fee accounting subtracts the fee again, resulting in totalFees = 10 - 10 - 10 = -10."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_timestamp_manipulation_001",
-      "target_invariant": "timeliness_lock_timestamp_immutable",
-      "vulnerability_class": "logic_bug_timestamp_update",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "lock(address,uint256)",
-          "params": {
-            "token": "WrappedToken",
-            "amount": "1000"
-          },
-          "description": "Attacker creates a lock. The contract records lockTimestamp[lockId] = block.timestamp (T0).",
-          "state_predicate": "lockTimestamp[lockId] == T0",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "unlock(address,address,uint256)",
-          "params": {
-            "token": "WrappedToken",
-            "to": "Attacker",
-            "amount": "0"
-          },
-          "relay_mode": "tampered",
-          "description": "A compromised off‑chain relay forwards an unlock call on behalf of the bridge manager, bypassing the msg.sender check. The unlock implementation (buggy) overwrites lockTimestamp[lockId] = block.timestamp (T1).",
-          "state_predicate": "lockTimestamp[lockId] > T0",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "RoninBridgeManager",
-          "function": "refund(uint256)",
-          "params": {
-            "lockId": "lockId"
-          },
-          "description": "Attacker now calls refund (or any post‑lock operation) which checks the timeout against the mutated timestamp, allowing immediate refund despite the original timeout not having elapsed.",
-          "state_predicate": "refund_successful == true",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "wormhole_2022_timestamp_manipulation",
-        "polynetwork_2021_replay_timestamp"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker creates a lock. The contract records lockTimestamp[lockId] = block.timestamp (T0)."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "A compromised off‑chain relay forwards an unlock call on behalf of the bridge manager, bypassing the msg.sender check. The unlock implementation (buggy) overwrites lockTimestamp[lockId] = block.timestamp (T1)."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker now calls refund (or any post‑lock operation) which checks the timeout against the mutated timestamp, allowing immediate refund despite the original timeout not having elapsed."
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_fake_mint_transfer_overdraw",
-      "target_invariant": "authorization_transfer_requires_sufficient_balance",
-      "vulnerability_class": "fake_mint_relay_tampering",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "destination",
-          "contract": "RoninBridgeManager",
-          "function": "unlock",
-          "params": {
-            "to": "0xAttacker",
-            "token": "WrappedToken",
-            "amount": 1000000
-          },
-          "relay_mode": "tampered",
-          "state_predicates": [
-            "totalLocked[WrappedToken] == 0",
-            "WrappedToken.balanceOf[0xAttacker] == 1000000"
-          ],
-          "step": 1,
-          "description": "Step 1"
-        },
-        {
-          "chain": "destination",
-          "contract": "WrappedToken",
-          "function": "transfer",
-          "params": {
-            "to": "0xVictim",
-            "amount": 900000
-          },
-          "relay_mode": "faithful",
-          "state_predicates": [
-            "WrappedToken.balanceOf[0xAttacker] == 100000",
-            "WrappedToken.balanceOf[0xVictim] == 900000"
-          ],
-          "step": 2,
-          "description": "Step 2"
-        },
-        {
-          "chain": "destination",
-          "contract": "RoninBridgeManager",
-          "function": "processLockProof",
-          "params": {
-            "proof": "malformed_proof_for_zero_amount"
-          },
-          "relay_mode": "delayed",
-          "state_predicates": [
-            "totalLocked[WrappedToken] == 0",
-            "processedLockId[hash(0xAttacker,WrappedToken,0,*)] == true"
-          ],
-          "step": 3,
-          "description": "Step 3"
-        }
-      ],
-      "retrieved_exploits": [
-        "bnbbridge_20221007",
-        "thorchain_2_xscope"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Step 2"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Step 3"
-        }
-      ]
-    },
-    {
-      "scenario_id": "ronin_allowance_underflow_transferFrom",
-      "target_invariant": "authorization_transfer_from_requires_allowance",
-      "vulnerability_class": "unchecked_subtraction_allowance",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "source",
-          "contract": "WrappedToken",
-          "function": "approve",
-          "params": {
-            "spender": "0xAttacker",
-            "amount": "1"
-          },
-          "description": "Victim (0xVictim) gives the attacker a tiny allowance of 1 token.",
-          "step": 1
-        },
-        {
-          "chain": "source",
-          "contract": "WrappedToken",
-          "function": "transferFrom",
-          "params": {
-            "from": "0xVictim",
-            "to": "0xAttacker",
-            "amount": "2"
-          },
-          "description": "Attacker calls transferFrom with amount > allowance, exploiting unchecked subtraction that underflows allowance to 2^256‑1.",
-          "step": 2
-        },
-        {
-          "chain": "source",
-          "contract": "WrappedToken",
-          "function": "transferFrom",
-          "params": {
-            "from": "0xVictim",
-            "to": "0xAttacker",
-            "amount": "1000"
-          },
-          "description": "Because allowance underflowed, attacker can now drain arbitrary amounts without any further allowance.",
-          "step": 3
-        }
-      ],
-      "state_waypoints": [
-        "allowance[0xVictim][0xAttacker] == 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-        "balanceOf[0xVictim] == balanceOf[0xVictim]_before - 2",
-        "balanceOf[0xAttacker] == balanceOf[0xAttacker]_before + 2"
-      ],
-      "retrieved_exploits": [
-        "ronin_underflow_2022"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Victim (0xVictim) gives the attacker a tiny allowance of 1 token."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker calls transferFrom with amount > allowance, exploiting unchecked subtraction that underflows allowance to 2^256‑1."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Because allowance underflowed, attacker can now drain arbitrary amounts without any further allowance."
-        }
-      ]
+     "action_id": 4,
+     "action_type": "waypoint",
+     "name": "BridgeDrainedAndInvariantViolated",
+     "predicate": "RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) == 26400e18 && DestinationToken.totalSupply() >= 200000e18",
+     "step": 4,
+     "chain": "destination",
+     "params": {},
+     "description": "Step 4"
     }
-  ]
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Setup: Legitimate users have deposited a large amount of WETH (200,000) into the bridge, creating a valuable target for the attacker. This action establishes the initial state where totalLocked > 0."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Step 2"
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attack: The attacker, having compromised the validator multisig, directly calls the internal unlock function. This bypasses the need for a public-facing withdrawal function with signature verification, as they effectively *are* the contract's trusted authority. This drains 173,600 WETH from the bridge's reserves."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Step 4"
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_validator_compromise_drain_01",
+   "target_invariant": "no_unlock_overdraft",
+   "vulnerability_class": "broken_authorization",
+   "confidence": 0.9,
+   "description": "This scenario models the historical Ronin Network exploit. An attacker compromises a sufficient number of validator keys to gain signing authority. With this power, the attacker forges withdrawal messages for the full balance of valuable assets held by the bridge. While each individual withdrawal transaction respects the `totalLocked[token] >= amount` check, the sequence of unauthorized withdrawals drains the bridge entirely, leaving it in a state of insolvency (overdrawn) with respect to the wrapped assets on the destination chain. The core vulnerability is the centralization and compromise of the off-chain validation mechanism, which renders the on-chain solvency checks moot.",
+   "actions": [
+    {
+     "action_id": 1,
+     "action_type": "actor_compromise",
+     "chain": "offchain",
+     "actor": "Validator",
+     "description": "Attacker gains control of a majority of validator private keys (e.g., 5 out of 9) through off-chain exploits like social engineering or server compromise. This enables the attacker to forge signatures for any arbitrary cross-chain message.",
+     "relay_manipulation": "tampered",
+     "step": 1,
+     "params": {}
+    },
+    {
+     "action_id": 2,
+     "action_type": "contract_call",
+     "chain": "source",
+     "contract": "RoninBridgeManager",
+     "function": "unlock(address,address,uint256)",
+     "parameters": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "recipient": "ATTACKER_ADDRESS",
+      "amount": "173600000000000000000000"
+     },
+     "description": "Attacker crafts a withdrawal message for 173,600 WETH, signs it with the compromised keys, and submits it to the bridge. The signature verification passes, and the on-chain `unlock` is triggered. The `totalLocked` check passes as the funds are present.",
+     "waypoint": {
+      "predicate": "RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) == 0"
+     },
+     "step": 2,
+     "params": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "recipient": "ATTACKER_ADDRESS",
+      "amount": "173600000000000000000000"
+     }
+    },
+    {
+     "action_id": 3,
+     "action_type": "contract_call",
+     "chain": "source",
+     "contract": "RoninBridgeManager",
+     "function": "unlock(address,address,uint256)",
+     "parameters": {
+      "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "recipient": "ATTACKER_ADDRESS",
+      "amount": "25500000000000"
+     },
+     "description": "Immediately following the first withdrawal, the attacker submits a second forged message to withdraw 25.5M USDC. The signature and balance checks pass again, draining the bridge of its second major asset.",
+     "waypoint": {
+      "predicate": "RoninBridgeManager.totalLocked(0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48) == 0"
+     },
+     "step": 3,
+     "params": {
+      "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "recipient": "ATTACKER_ADDRESS",
+      "amount": "25500000000000"
+     }
+    }
+   ],
+   "retrieved_exploits": [
+    "ronin_20220323",
+    "multichain_20230706"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker gains control of a majority of validator private keys (e.g., 5 out of 9) through off-chain exploits like social engineering or server compromise. This enables the attacker to forge signatures for any arbitrary cross-chain message."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker crafts a withdrawal message for 173,600 WETH, signs it with the compromised keys, and submits it to the bridge. The signature verification passes, and the on-chain `unlock` is triggered. The `totalLocked` check passes as the funds are present."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Immediately following the first withdrawal, the attacker submits a second forged message to withdraw 25.5M USDC. The signature and balance checks pass again, draining the bridge of its second major asset."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_reentrancy_lock_corruption_01",
+   "target_invariant": "lock_updates_balance_correctly",
+   "vulnerability_class": "logic_bug",
+   "confidence": 0.8,
+   "description": "A reentrancy vulnerability in the `lock` function allows an attacker to transfer more tokens than are recorded in the bridge's internal accounting. By using a malicious ERC777-style token, the attacker calls back into the `lock` function before the initial call's `totalLocked` balance is updated. The inner call updates the balance, but this update is subsequently overwritten by the outer call, leading to a state where the contract's actual token balance is greater than its tracked `totalLocked` balance. This desynchronization allows the attacker to mint more wrapped tokens on the destination chain than are backed on the source chain, leading to protocol insolvency.",
+   "actions": [
+    {
+     "action_id": "a1",
+     "step": 1,
+     "chain": "source",
+     "actor": "Attacker",
+     "contract": "ReentrantToken",
+     "function": "approve",
+     "params": {
+      "spender": "RoninBridgeManager",
+      "amount": "1500000000000000000000"
+     },
+     "description": "Attacker approves the RoninBridgeManager contract to spend 1500 units of a malicious, ERC777-style token (`ReentrantToken`). This token is pre-configured to re-enter the `lock` function during a `transferFrom` operation."
+    },
+    {
+     "action_id": "a2",
+     "step": 2,
+     "chain": "source",
+     "actor": "Attacker",
+     "contract": "RoninBridgeManager",
+     "function": "lock",
+     "params": {
+      "token": "ReentrantToken",
+      "amount": "1000000000000000000000"
+     },
+     "description": "Attacker initiates the main `lock` call. Inside the `ReentrantToken.transferFrom` call, a reentrant call is made to `RoninBridgeManager.lock` with an amount of 500. The inner call updates `totalLocked` first, but this value is then overwritten by the outer call, corrupting the accounting.",
+     "waypoints": [
+      {
+       "label": "pre_attack_state",
+       "type": "predicate",
+       "chain": "source",
+       "expression": "RoninBridgeManager.totalLocked(ReentrantToken) == 0 && ReentrantToken.balanceOf(RoninBridgeManager) == 0"
+      },
+      {
+       "label": "post_attack_state_violation",
+       "type": "predicate",
+       "chain": "source",
+       "expression": "RoninBridgeManager.totalLocked(ReentrantToken) == 1000e18 && ReentrantToken.balanceOf(RoninBridgeManager) == 1500e18"
+      }
+     ]
+    }
+   ],
+   "retrieved_exploits": [
+    "socket_20240116"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker approves the RoninBridgeManager contract to spend 1500 units of a malicious, ERC777-style token (`ReentrantToken`). This token is pre-configured to re-enter the `lock` function during a `transferFrom` operation."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "sourceRouter.totalLocked() >= 2500000000000000000000",
+     "description": "Attacker initiates the main `lock` call. Inside the `ReentrantToken.transferFrom` call, a reentrant call is made to `RoninBridgeManager.lock` with an amount of 500. The inner call updates `totalLocked` first, but this value is then overwritten by the outer call, corrupting the accounting."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_unlock_reentrancy_01",
+   "target_invariant": "unlock_updates_balance_correctly",
+   "vulnerability_class": "reentrancy",
+   "confidence": 0.9,
+   "description": "An attacker with compromised validator keys initiates a withdrawal for a token that has a re-entrancy hook (e.g., ERC777 or a malicious ERC20). The bridge's `unlock` function follows a checks-interactions-effects pattern, calling the token's `transfer` function before updating its internal `totalLocked` balance. The token's transfer hook re-enters the `unlock` function, passing the balance check a second time against the stale `totalLocked` value. The inner call succeeds and decrements the balance. When the outer call resumes, its subsequent decrement operation on the now-reduced balance causes an arithmetic underflow (on Solidity <0.8.0), corrupting the `totalLocked` state and violating the invariant. The attacker effectively withdraws funds twice while only being debited once from the initial state.",
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "source",
+     "actor": "User",
+     "contract": "RoninBridgeManager",
+     "function": "unlock",
+     "params": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "recipient": "ATTACKER_CONTRACT",
+      "amount": "600000000000000000000000"
+     },
+     "relay_manipulation": null,
+     "description": "Attacker, using compromised validator keys to bypass signature checks, calls the withdrawal function. The function verifies authorization and balance, then calls the token's `transfer` function before updating `totalLocked`. We assume the token has a re-entrancy hook.",
+     "waypoint": {
+      "predicate": "RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) >= 600000e18"
+     },
+     "step": 1
+    },
+    {
+     "action_id": 2,
+     "chain": "source",
+     "actor": "WrappedToken",
+     "contract": "RoninBridgeManager",
+     "function": "unlock",
+     "params": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "recipient": "ATTACKER_CONTRACT",
+      "amount": "600000000000000000000000"
+     },
+     "relay_manipulation": null,
+     "description": "The token's `transfer` hook calls back into the `unlock` function. Because the outer call has not yet updated `totalLocked`, the balance check passes again. This inner call completes, transferring 600k tokens and decrementing `totalLocked`.",
+     "waypoint": {
+      "predicate": "RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2)_post == RoninBridgeManager.totalLocked_pre - 600000e18"
+     },
+     "step": 2
+    },
+    {
+     "action_id": 3,
+     "chain": "source",
+     "actor": "User",
+     "contract": "RoninBridgeManager",
+     "function": "unlock",
+     "params": {},
+     "relay_manipulation": null,
+     "description": "Execution returns to the outer `unlock` call, which now performs its state update: `totalLocked = totalLocked - amount`. The `totalLocked` value was already decremented by the re-entrant call, causing an arithmetic underflow. The invariant `totalLocked_post = totalLocked_pre - amount` is violated.",
+     "waypoint": {
+      "predicate": "RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) > 1e76"
+     },
+     "step": 3
+    }
+   ],
+   "retrieved_exploits": [
+    "ronin_20220323"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "Attacker, using compromised validator keys to bypass signature checks, calls the withdrawal function. The function verifies authorization and balance, then calls the token's `transfer` function before updating `totalLocked`. We assume the token has a re-entrancy hook."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "The token's `transfer` hook calls back into the `unlock` function. Because the outer call has not yet updated `totalLocked`, the balance check passes again. This inner call completes, transferring 600k tokens and decrementing `totalLocked`."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "Execution returns to the outer `unlock` call, which now performs its state update: `totalLocked = totalLocked - amount`. The `totalLocked` value was already decremented by the re-entrant call, causing an arithmetic underflow. The invariant `totalLocked_post = totalLocked_pre - amount` is violated."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_token_inflation_via_transfer_01",
+   "target_invariant": "erc20_transfers_conserve_supply",
+   "vulnerability_class": "non_standard_token_implementation",
+   "confidence": 0.7,
+   "retrieved_exploits": [
+    "gempad_20240419"
+   ],
+   "actions": [
+    {
+     "action_type": "waypoint",
+     "description": "Establish the initial total supply of the WrappedToken before any malicious action.",
+     "predicate": "let pre_supply = WrappedToken.totalSupply()",
+     "step": 1,
+     "chain": "destination",
+     "params": {}
+    },
+    {
+     "action_type": "contract_call",
+     "chain": "source",
+     "contract": "WrappedToken",
+     "function": "transfer(address,uint256)",
+     "parameters": {
+      "recipient": "0x000000000000000000000000000000000000dEaD",
+      "amount": "1"
+     },
+     "caller": "User",
+     "description": "Attacker calls the standard 'transfer' function, but targets a 'magic' address. A backdoor or bug in this non-standard token implementation interprets this call as a command to mint a large number of new tokens to the attacker, rather than performing a transfer.",
+     "step": 2,
+     "params": {
+      "recipient": "0x000000000000000000000000000000000000dEaD",
+      "amount": "1"
+     },
+     "from": "User"
+    },
+    {
+     "action_type": "waypoint",
+     "description": "Verify that the token's total supply has increased, directly violating the erc20_transfers_conserve_supply invariant.",
+     "predicate": "WrappedToken.totalSupply() > pre_supply",
+     "step": 3,
+     "chain": "destination",
+     "params": {}
+    },
+    {
+     "action_type": "contract_call",
+     "chain": "source",
+     "contract": "RoninBridgeManager",
+     "function": "lock(address,uint256)",
+     "parameters": {
+      "token": "WrappedToken",
+      "amount": "INFLATED_BALANCE"
+     },
+     "caller": "User",
+     "description": "Attacker deposits the illegitimately minted tokens into the Ronin bridge. The bridge's internal accounting now credits the attacker with a large balance, creating a fraudulent claim against the real assets locked in the bridge from other users.",
+     "step": 4,
+     "params": {
+      "token": "WrappedToken",
+      "amount": "INFLATED_BALANCE"
+     },
+     "from": "User"
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Establish the initial total supply of the WrappedToken before any malicious action."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker calls the standard 'transfer' function, but targets a 'magic' address. A backdoor or bug in this non-standard token implementation interprets this call as a command to mint a large number of new tokens to the attacker, rather than performing a transfer."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Verify that the token's total supply has increased, directly violating the erc20_transfers_conserve_supply invariant."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Attacker deposits the illegitimately minted tokens into the Ronin bridge. The bridge's internal accounting now credits the attacker with a large balance, creating a fraudulent claim against the real assets locked in the bridge from other users."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_mint_auth_bypass_01",
+   "target_invariant": "mint_authorization",
+   "vulnerability_class": "key_compromise",
+   "confidence": 1.0,
+   "retrieved_exploits": [
+    "ronin_xscope"
+   ],
+   "description": "An attacker compromises the owner of the upgradeable WrappedToken proxy contract. They upgrade the token's implementation to a malicious version with a public `mint` function, bypassing the original authorization check that restricts minting to the bridge contract. This allows the attacker to mint an arbitrary amount of tokens to their own address, directly violating the `caller(mint) == BridgeContract` invariant.",
+   "actions": [
+    {
+     "action_id": 1,
+     "action_type": "evm_transaction",
+     "chain": "destination",
+     "from": "Attacker",
+     "contract": "Attacker",
+     "function": "deploy_contract",
+     "parameters": {
+      "contract_name": "MaliciousTokenImpl",
+      "source_code": "contract MaliciousTokenImpl { function mint(address to, uint256 amount) public { /* Mints tokens to 'to'. No access control. */ } event Transfer(address indexed from, address indexed to, uint256 value); }"
+     },
+     "description": "Attacker deploys a malicious WrappedToken implementation contract with a public `mint` function.",
+     "waypoint": {
+      "predicate_type": "contract_state",
+      "expression": "address(MaliciousTokenImpl) != address(0)"
+     },
+     "step": 1,
+     "params": {
+      "contract_name": "MaliciousTokenImpl",
+      "source_code": "contract MaliciousTokenImpl { function mint(address to, uint256 amount) public { /* Mints tokens to 'to'. No access control. */ } event Transfer(address indexed from, address indexed to, uint256 value); }"
+     }
+    },
+    {
+     "action_id": 2,
+     "action_type": "evm_transaction",
+     "chain": "destination",
+     "from": "TokenOwner",
+     "contract": "WrappedToken",
+     "function": "upgradeTo",
+     "parameters": {
+      "newImplementation": "address(MaliciousTokenImpl)"
+     },
+     "description": "Using a compromised key, the attacker calls `upgradeTo` on the WrappedToken proxy to point to the malicious implementation. 'TokenOwner' is the legitimate owner whose key was compromised.",
+     "waypoint": {
+      "predicate_type": "contract_state",
+      "expression": "getImplementationAddress(WrappedToken) == address(MaliciousTokenImpl)"
+     },
+     "step": 2,
+     "params": {
+      "newImplementation": "address(MaliciousTokenImpl)"
+     }
+    },
+    {
+     "action_id": 3,
+     "action_type": "evm_transaction",
+     "chain": "destination",
+     "from": "Attacker",
+     "contract": "WrappedToken",
+     "function": "mint(address,uint256)",
+     "parameters": {
+      "to": "address(Attacker)",
+      "amount": "500000000000000000000000"
+     },
+     "description": "Attacker directly calls the `mint` function on the upgraded proxy. The call succeeds as the authorization check has been removed, violating the `caller(mint) == BridgeContract` invariant.",
+     "waypoint": {
+      "predicate_type": "token_balance",
+      "token": "WrappedToken",
+      "account": "Attacker",
+      "operator": "gte",
+      "value": "500000000000000000000000"
+     },
+     "step": 3,
+     "params": {
+      "to": "address(Attacker)",
+      "amount": "500000000000000000000000"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker deploys a malicious WrappedToken implementation contract with a public `mint` function."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Using a compromised key, the attacker calls `upgradeTo` on the WrappedToken proxy to point to the malicious implementation. 'TokenOwner' is the legitimate owner whose key was compromised."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker directly calls the `mint` function on the upgraded proxy. The call succeeds as the authorization check has been removed, violating the `caller(mint) == BridgeContract` invariant."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_validator_key_compromise_01",
+   "target_invariant": "unlock_authorization",
+   "vulnerability_class": "private_key_compromise",
+   "confidence": 1.0,
+   "description": "An attacker gains control over a quorum of validator private keys through off-chain means (e.g., social engineering, server exploit). With these keys, the attacker can forge valid signatures for arbitrary withdrawal messages, bypassing the bridge's authorization controls. They use this capability to sign two large, fraudulent withdrawal transactions, draining the bridge contract of its locked assets directly on the source chain.",
+   "retrieved_exploits": [
+    "ronin_20220323"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "action_type": "setup",
+     "chain": "source",
+     "description": "The bridge operates normally, accumulating a large amount of assets from legitimate user deposits. This represents the 'honeypot' for the attacker. For this scenario, we assume 173,600 WETH is locked.",
+     "waypoints": [
+      {
+       "label": "pre_attack_liquidity",
+       "predicate": "source:RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) >= 173600000000000000000000"
+      }
+     ],
+     "step": 1,
+     "params": {}
+    },
+    {
+     "action_id": 2,
+     "action_type": "contract_call",
+     "chain": "source",
+     "contract": "RoninBridgeManager",
+     "function": "withdrawERCToken(address _token, address _to, uint256 _amount, uint256 _withdrawalId, bytes _signatures)",
+     "parameters": {
+      "_token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "_to": "ATTACKER_ADDRESS",
+      "_amount": "173600000000000000000000",
+      "_withdrawalId": "1337",
+      "_signatures": "FORGED_QUORUM_SIGNATURE_BLOB_1"
+     },
+     "description": "Having compromised a quorum of validator keys off-chain, the attacker crafts a withdrawal message for 173,600 WETH to their own address. They sign the message hash with the stolen keys and call the bridge's withdrawal function. The signature verification `_verifyValidatorSignatures` passes.",
+     "waypoints": [
+      {
+       "label": "attacker_weth_balance_increased",
+       "predicate": "source:0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2.balanceOf(ATTACKER_ADDRESS) >= 173600000000000000000000"
+      },
+      {
+       "label": "bridge_weth_drained",
+       "predicate": "source:RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) < 1000000000000000000"
+      }
+     ],
+     "step": 2,
+     "params": {
+      "_token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "_to": "ATTACKER_ADDRESS",
+      "_amount": "173600000000000000000000",
+      "_withdrawalId": "1337",
+      "_signatures": "FORGED_QUORUM_SIGNATURE_BLOB_1"
+     }
+    },
+    {
+     "action_id": 3,
+     "action_type": "contract_call",
+     "chain": "source",
+     "contract": "RoninBridgeManager",
+     "function": "withdrawERCToken(address _token, address _to, uint256 _amount, uint256 _withdrawalId, bytes _signatures)",
+     "parameters": {
+      "_token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "_to": "ATTACKER_ADDRESS",
+      "_amount": "25500000000000",
+      "_withdrawalId": "1338",
+      "_signatures": "FORGED_QUORUM_SIGNATURE_BLOB_2"
+     },
+     "description": "The attacker repeats the process for another asset, USDC, creating a second fraudulent withdrawal message for 25.5M USDC, signing it with the same compromised keys, and draining that asset pool from the bridge.",
+     "waypoints": [
+      {
+       "label": "attacker_usdc_balance_increased",
+       "predicate": "source:0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48.balanceOf(ATTACKER_ADDRESS) >= 25500000000000"
+      },
+      {
+       "label": "bridge_usdc_drained",
+       "predicate": "source:RoninBridgeManager.totalLocked(0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48) == 0"
+      }
+     ],
+     "step": 3,
+     "params": {
+      "_token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "_to": "ATTACKER_ADDRESS",
+      "_amount": "25500000000000",
+      "_withdrawalId": "1338",
+      "_signatures": "FORGED_QUORUM_SIGNATURE_BLOB_2"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "The bridge operates normally, accumulating a large amount of assets from legitimate user deposits. This represents the 'honeypot' for the attacker. For this scenario, we assume 173,600 WETH is locked."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Having compromised a quorum of validator keys off-chain, the attacker crafts a withdrawal message for 173,600 WETH to their own address. They sign the message hash with the stolen keys and call the bridge's withdrawal function. The signature verification `_verifyValidatorSignatures` passes."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "The attacker repeats the process for another asset, USDC, creating a second fraudulent withdrawal message for 25.5M USDC, signing it with the same compromised keys, and draining that asset pool from the bridge."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_unchecked_deposit_01",
+   "target_invariant": "deposit_token_must_be_registered",
+   "vulnerability_class": "Missing Access Control",
+   "confidence": 0.9,
+   "description": "An attacker discovers a deprecated or internal deposit function that lacks the token registration check required by the public 'lock' function. They use this unprotected function to deposit a worthless, unregistered token, causing a wrapped equivalent to be minted on the destination chain. The attacker then creates a deceptive liquidity pool to drain valuable assets from the ecosystem, similar to the pGALA exploit.",
+   "retrieved_exploits": [
+    "anyswap_xscope",
+    "pGALA_20221103"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "source",
+     "actor": "User",
+     "contract": "RoninBridgeManager",
+     "function": "_deposit(address,uint256)",
+     "params": {
+      "token": "0xc0ffee000000000000000000000000000000dead",
+      "amount": "1000000000000000000000000"
+     },
+     "description": "Attacker calls a hypothetical non-public, vulnerable deposit function that lacks the token registration check, depositing 1M units of a self-created, worthless token ('AttackToken').",
+     "waypoints": [
+      {
+       "predicate": "RoninBridgeManager.registered(0xc0ffee000000000000000000000000000000dead) == false"
+      }
+     ],
+     "step": 1
+    },
+    {
+     "action_id": 2,
+     "chain": "offchain",
+     "actor": "Validator",
+     "relay_action": "submit_message",
+     "mode": "faithful",
+     "params": {
+      "source_event": "Deposit(attacker_address, 0xc0ffee000000000000000000000000000000dead, 1000000e18)"
+     },
+     "description": "A faithful relay observes the 'Deposit' event from the source chain and forwards it to the destination chain for processing.",
+     "step": 2
+    },
+    {
+     "action_id": 3,
+     "chain": "destination",
+     "actor": "Validator",
+     "contract": "RoninGatewayV2",
+     "function": "tryBulkDepositFor(address[],address[],uint256[])",
+     "params": {
+      "recipients": [
+       "attacker_address"
+      ],
+      "tokens": [
+       "0xwrappedc0ffee...dead"
+      ],
+      "amounts": [
+       "1000000000000000000000000"
+      ]
+     },
+     "description": "The destination gateway contract processes the relayed message and mints 1M units of the wrapped attack token ('wAttackToken') to the attacker.",
+     "waypoints": [
+      {
+       "predicate": "wAttackToken.balanceOf(attacker_address) >= 1000000e18"
+      }
+     ],
+     "step": 3
+    },
+    {
+     "action_id": 4,
+     "chain": "destination",
+     "actor": "User",
+     "contract": "KatanaRouter",
+     "function": "addLiquidity(address,address,uint256,uint256,uint256,uint256,address,uint256)",
+     "params": {
+      "tokenA": "0xwrappedc0ffee...dead",
+      "tokenB": "0x0c7D5ae026246864551738278a54a2923472C523",
+      "amountADesired": "500000000000000000000000",
+      "amountBDesired": "1000000000000000000",
+      "amountAMin": "0",
+      "amountBMin": "0",
+      "to": "attacker_address",
+      "deadline": "block.timestamp + 300"
+     },
+     "description": "Attacker creates a liquidity pool on the Katana DEX, pairing 500k wAttackToken with just 1 WETH to create an artificially high price for the worthless token.",
+     "step": 4
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker calls a hypothetical non-public, vulnerable deposit function that lacks the token registration check, depositing 1M units of a self-created, worthless token ('AttackToken')."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "A faithful relay observes the 'Deposit' event from the source chain and forwards it to the destination chain for processing."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "The destination gateway contract processes the relayed message and mints 1M units of the wrapped attack token ('wAttackToken') to the attacker."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Attacker creates a liquidity pool on the Katana DEX, pairing 500k wAttackToken with just 1 WETH to create an artificially high price for the worthless token."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_key_compromise_add_token",
+   "target_invariant": "governance_controls_token_registration",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.8,
+   "retrieved_exploits": [
+    "anyswap_20210710"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "source",
+     "node_id": "RoninBridgeManager",
+     "action_type": "call",
+     "function": "addToken",
+     "parameters": {
+      "token": "0xc0ffee254729296a45a3885b234162f125f28747"
+     },
+     "description": "Attacker, having compromised the private key of the bridge's owner account through off-chain means (e.g., phishing, server exploit), calls the privileged `addToken` function. This call succeeds because `msg.sender` matches the owner address, directly violating the invariant's intent that only the legitimate owner should perform this action.",
+     "waypoints": [
+      {
+       "type": "predicate",
+       "value": "RoninBridgeManager.registered(0xc0ffee254729296a45a3885b234162f125f28747) == true"
+      }
+     ],
+     "step": 1,
+     "params": {
+      "token": "0xc0ffee254729296a45a3885b234162f125f28747"
+     }
+    },
+    {
+     "action_id": 2,
+     "chain": "source",
+     "node_id": "RoninBridgeManager",
+     "action_type": "call",
+     "function": "lock",
+     "parameters": {
+      "token": "0xc0ffee254729296a45a3885b234162f125f28747",
+      "amount": "1000000000000000000000"
+     },
+     "description": "Attacker deposits a large amount of their now-whitelisted worthless token ('BadToken') into the bridge. This transaction, which would have previously been reverted by the token registration check, now succeeds.",
+     "waypoints": [
+      {
+       "type": "predicate",
+       "value": "RoninBridgeManager.totalLocked(0xc0ffee254729296a45a3885b234162f125f28747) > 0"
+      }
+     ],
+     "step": 2,
+     "params": {
+      "token": "0xc0ffee254729296a45a3885b234162f125f28747",
+      "amount": "1000000000000000000000"
+     }
+    },
+    {
+     "action_id": 3,
+     "chain": "destination",
+     "node_id": "WrappedToken",
+     "action_type": "call",
+     "relay_manipulation": "faithful",
+     "function": "mint",
+     "parameters": {
+      "recipient": "ATTACKER_ADDRESS",
+      "amount": "1000000000000000000000"
+     },
+     "description": "A faithful off-chain relay process observes the `Lock` event on the source chain and correctly processes it, minting a corresponding amount of `wrappedBadToken` to the attacker on the destination chain.",
+     "waypoints": [
+      {
+       "type": "predicate",
+       "value": "WrappedToken.balanceOf(ATTACKER_ADDRESS) == 1000000000000000000000"
+      }
+     ],
+     "step": 3,
+     "params": {
+      "recipient": "ATTACKER_ADDRESS",
+      "amount": "1000000000000000000000"
+     }
+    },
+    {
+     "action_id": 4,
+     "chain": "source",
+     "node_id": "RoninBridgeManager",
+     "action_type": "call",
+     "function": "unlock",
+     "parameters": {
+      "token": "LEGITIMATE_ASSET_ADDRESS",
+      "recipient": "ATTACKER_ADDRESS",
+      "amount": "100000000000000000000"
+     },
+     "description": "To realize profit, the attacker exploits a hypothetical second vulnerability (e.g., asset type confusion, flawed pool accounting) where holding a large balance of any wrapped asset allows withdrawal of a different, valuable asset. The initial token registration bypass was the critical entry point for this attack chain.",
+     "step": 4,
+     "params": {
+      "token": "LEGITIMATE_ASSET_ADDRESS",
+      "recipient": "ATTACKER_ADDRESS",
+      "amount": "100000000000000000000"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker, having compromised the private key of the bridge's owner account through off-chain means (e.g., phishing, server exploit), calls the privileged `addToken` function. This call succeeds because `msg.sender` matches the owner address, directly violating the invariant's intent that only the legitimate owner should perform this action."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+     "description": "Attacker deposits a large amount of their now-whitelisted worthless token ('BadToken') into the bridge. This transaction, which would have previously been reverted by the token registration check, now succeeds."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "A faithful off-chain relay process observes the `Lock` event on the source chain and correctly processes it, minting a corresponding amount of `wrappedBadToken` to the attacker on the destination chain."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "To realize profit, the attacker exploits a hypothetical second vulnerability (e.g., asset type confusion, flawed pool accounting) where holding a large balance of any wrapped asset allows withdrawal of a different, valuable asset. The initial token registration bypass was the critical entry point for this attack chain."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_key_compromise_source_chain_id_forgery_01",
+   "target_invariant": "mint_uniqueness_via_nonce",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.8,
+   "description": "An attacker compromises a quorum of validator keys, allowing them to sign a malicious mint message. They replay a legitimate, prior deposit event by forging the 'sourceChainId' in the signed message. The destination bridge contract, which uses a nonce mapping of `processedNonces[sourceChainId][nonce]`, incorrectly validates the forged message because the nonce has not been processed for the *forged* chain ID, leading to a double-spend of the original deposit and violating mint uniqueness.",
+   "retrieved_exploits": [
+    "qanxbridge_20220518"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "action_type": "transaction",
+     "chain": "source",
+     "contract": "RoninBridgeManager",
+     "function": "lock",
+     "parameters": {
+      "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "amount": "10000000000"
+     },
+     "description": "Attacker makes a legitimate deposit of 10,000 USDC on the source chain. This emits a `DepositReceived` event with a unique nonce, let's say nonce `777` for source chain ID `1`.",
+     "waypoint": {
+      "type": "predicate",
+      "name": "Deposit Locked",
+      "predicate": "RoninBridgeManager.totalLocked('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48') >= 10000000000"
+     },
+     "step": 1,
+     "params": {
+      "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "amount": "10000000000"
+     }
+    },
+    {
+     "action_id": 2,
+     "action_type": "transaction",
+     "chain": "destination",
+     "contract": "WrappedToken",
+     "function": "mint",
+     "parameters": {
+      "message": {
+       "sourceChainId": 1,
+       "nonce": 777,
+       "recipient": "attacker_address",
+       "amount": "10000000000"
+      },
+      "signatures": "/* valid signatures from honest validators */"
+     },
+     "description": "A valid message from honest validators is processed on the destination chain, minting 10,000 wrapped USDC for the attacker and marking the nonce as used for the original source chain.",
+     "waypoint": {
+      "type": "predicate",
+      "name": "Nonce Processed for Chain 1",
+      "predicate": "DestinationBridge.processedNonces(1, 777) == true"
+     },
+     "step": 2,
+     "params": {
+      "message": {
+       "sourceChainId": 1,
+       "nonce": 777,
+       "recipient": "attacker_address",
+       "amount": "10000000000"
+      },
+      "signatures": "/* valid signatures from honest validators */"
+     }
+    },
+    {
+     "action_id": 3,
+     "action_type": "actor_action",
+     "chain": "offchain",
+     "actor": "Validator",
+     "description": "Attacker compromises a sufficient number of validator private keys (e.g., 5 out of 9) to form a signing quorum.",
+     "waypoint": {
+      "type": "predicate",
+      "name": "Validator Quorum Compromised",
+      "predicate": "attacker.controlled_validator_keys >= 5"
+     },
+     "step": 3,
+     "params": {}
+    },
+    {
+     "action_id": 4,
+     "action_type": "relay_action",
+     "relay": "Validator",
+     "mode": "tampered",
+     "description": "Using the compromised keys, the attacker crafts and signs a new message referencing the original deposit (nonce `777`), but forges the `sourceChainId` to a different, unused value (e.g., `99`).",
+     "parameters": {
+      "forged_message": {
+       "sourceChainId": 99,
+       "nonce": 777,
+       "recipient": "attacker_address",
+       "amount": "10000000000"
+      },
+      "signatures": "/* new valid signatures from compromised keys */"
+     },
+     "waypoint": {
+      "type": "predicate",
+      "name": "Nonce Not Processed for Chain 99",
+      "predicate": "DestinationBridge.processedNonces(99, 777) == false"
+     },
+     "step": 4,
+     "chain": "destination",
+     "params": {
+      "forged_message": {
+       "sourceChainId": 99,
+       "nonce": 777,
+       "recipient": "attacker_address",
+       "amount": "10000000000"
+      },
+      "signatures": "/* new valid signatures from compromised keys */"
+     }
+    },
+    {
+     "action_id": 5,
+     "action_type": "transaction",
+     "chain": "destination",
+     "contract": "WrappedToken",
+     "function": "mint",
+     "parameters": {
+      "message": "/* forged_message from previous step */",
+      "signatures": "/* new signatures from previous step */"
+     },
+     "description": "Attacker submits the forged message. The bridge's `require(!processedNonces[99][777])` check passes. A second 10,000 wrapped USDC are minted, violating the uniqueness invariant.",
+     "waypoint": {
+      "type": "predicate",
+      "name": "Attacker Balance Doubled",
+      "predicate": "WrappedToken.balanceOf('attacker_address') == 20000000000"
+     },
+     "step": 5,
+     "params": {
+      "message": "/* forged_message from previous step */",
+      "signatures": "/* new signatures from previous step */"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+     "description": "Attacker makes a legitimate deposit of 10,000 USDC on the source chain. This emits a `DepositReceived` event with a unique nonce, let's say nonce `777` for source chain ID `1`."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "A valid message from honest validators is processed on the destination chain, minting 10,000 wrapped USDC for the attacker and marking the nonce as used for the original source chain."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker compromises a sufficient number of validator private keys (e.g., 5 out of 9) to form a signing quorum."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Using the compromised keys, the attacker crafts and signs a new message referencing the original deposit (nonce `777`), but forges the `sourceChainId` to a different, unused value (e.g., `99`)."
+    },
+    {
+     "waypoint_id": "w5",
+     "after_step": 5,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "Attacker submits the forged message. The bridge's `require(!processedNonces[99][777])` check passes. A second 10,000 wrapped USDC are minted, violating the uniqueness invariant."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_reentrancy_mint_replay",
+   "target_invariant": "mint_consumes_nonce",
+   "vulnerability_class": "re_entrancy",
+   "confidence": 0.8,
+   "description": "A re-entrancy vulnerability in the destination chain's minting function allows an attacker to re-execute a valid deposit message before the nonce is marked as processed. The vulnerability stems from violating the Checks-Effects-Interactions pattern, where the token transfer (an external call that can trigger hooks) occurs before the state change that consumes the nonce. An attacker can deploy a contract with a token receipt hook to call back into the mint function, effectively doubling the minted amount for a single deposit.",
+   "actions": [
+    {
+     "chain": "destination",
+     "contract_or_relay_action": "User",
+     "function": "deployContract",
+     "params": {
+      "contract_name": "AttackerReplayContract"
+     },
+     "description": "Attacker deploys a contract on the destination chain. This contract is designed with a token receipt hook (e.g., onERC777Received) that will re-enter the bridge's minting function.",
+     "waypoint": "destination.AttackerReplayContract.address != 0x0",
+     "step": 1
+    },
+    {
+     "chain": "source",
+     "contract_or_relay_action": "RoninBridgeManager",
+     "function": "lock",
+     "params": {
+      "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "amount": "10000000000",
+      "recipient": "AttackerReplayContract.address"
+     },
+     "description": "Attacker locks 100,000 USDC on the source chain, specifying their malicious contract as the recipient on the destination chain. This action generates a deposit event with a unique nonce, let's call it `N`.",
+     "waypoint": "source.RoninBridgeManager.totalLocked('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48') >= 10000000000",
+     "step": 2
+    },
+    {
+     "chain": "offchain",
+     "contract_or_relay_action": "Validator",
+     "function": "sign_message",
+     "params": {
+      "nonce": "N"
+     },
+     "relay_manipulation": "faithful",
+     "description": "A validator quorum observes the deposit event and signs a message authorizing the minting of 100,000 wrapped USDC on the destination chain for nonce `N`.",
+     "waypoint": "offchain.validator_signatures_collected_for_nonce_N == true",
+     "step": 3
+    },
+    {
+     "chain": "destination",
+     "contract_or_relay_action": "WrappedToken",
+     "function": "mint",
+     "params": {
+      "to": "AttackerReplayContract.address",
+      "amount": "10000000000",
+      "proof": "signed_message_for_nonce_N"
+     },
+     "description": "Attacker submits the valid signed message to the mint function. The bridge contract verifies the proof, then calls the external `mint` function on the token contract. This triggers the re-entrancy hook in `AttackerReplayContract` before the `processedNonces[N] = true` line is executed. The hook re-calls the mint function with the same proof, passing the nonce check again and receiving a second batch of tokens.",
+     "waypoint": "destination.WrappedToken.balanceOf(AttackerReplayContract.address) == 20000000000 && destination.RoninBridgeManager.processedNonces[N] == true",
+     "step": 4
+    }
+   ],
+   "retrieved_exploits": [
+    "socket_20240116"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker deploys a contract on the destination chain. This contract is designed with a token receipt hook (e.g., onERC777Received) that will re-enter the bridge's minting function."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "sourceRouter.totalLocked() >= 10000000000",
+     "description": "Attacker locks 100,000 USDC on the source chain, specifying their malicious contract as the recipient on the destination chain. This action generates a deposit event with a unique nonce, let's call it `N`."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "A validator quorum observes the deposit event and signs a message authorizing the minting of 100,000 wrapped USDC on the destination chain for nonce `N`."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "destRouter.totalMinted() >= 20000000000",
+     "description": "Attacker submits the valid signed message to the mint function. The bridge contract verifies the proof, then calls the external `mint` function on the token contract. This triggers the re-entrancy hook in `AttackerReplayContract` before the `processedNonces[N] = true` line is executed. The hook re-calls the mint function with the same proof, passing the nonce check again and receiving a second batch of tokens."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_nonce_chainid_spoof_01",
+   "target_invariant": "unlock_uniqueness_via_nonce",
+   "vulnerability_class": "logic_bug",
+   "confidence": 0.8,
+   "description": "An attacker with compromised validator keys exploits a flaw where the `destinationChainId` is not part of the signed message hash. This allows them to replay a valid withdrawal message by claiming it originated from a different chain, bypassing the nonce-uniqueness check which is scoped per-chain. This results in a double-spend of a single (fabricated) burn event, draining funds from the bridge.",
+   "retrieved_exploits": [
+    "qanxbridge_20220518"
+   ],
+   "actions": [
+    {
+     "action": "craft_and_sign_message",
+     "chain": "offchain",
+     "target": "Validator",
+     "function": "sign",
+     "parameters": {
+      "message_payload": {
+       "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+       "recipient": "0xDeaDBeefDeaDBeefDeaDBeefDeaDBeefDeaDBeef",
+       "amount": "100000000000000000000",
+       "nonce": 999
+      },
+      "keys": [
+       "COMPROMISED_VALIDATOR_KEY_1",
+       "COMPROMISED_VALIDATOR_KEY_2",
+       "COMPROMISED_VALIDATOR_KEY_3",
+       "COMPROMISED_VALIDATOR_KEY_4",
+       "COMPROMISED_VALIDATOR_KEY_5"
+      ]
+     },
+     "description": "Attacker, having compromised a quorum of validator keys (5 of 9), crafts a malicious withdrawal message payload and signs its hash. The payload itself does not include the destination chain ID.",
+     "waypoint": {
+      "predicate": "is_valid_signature(crafted_signature, hash(message_payload)) == true"
+     },
+     "step": 1,
+     "params": {
+      "message_payload": {
+       "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+       "recipient": "0xDeaDBeefDeaDBeefDeaDBeefDeaDBeefDeaDBeef",
+       "amount": "100000000000000000000",
+       "nonce": 999
+      },
+      "keys": [
+       "COMPROMISED_VALIDATOR_KEY_1",
+       "COMPROMISED_VALIDATOR_KEY_2",
+       "COMPROMISED_VALIDATOR_KEY_3",
+       "COMPROMISED_VALIDATOR_KEY_4",
+       "COMPROMISED_VALIDATOR_KEY_5"
+      ]
+     }
+    },
+    {
+     "action": "call",
+     "chain": "source",
+     "target": "RoninBridgeManager",
+     "function": "processWithdrawal(uint256,bytes,bytes)",
+     "parameters": {
+      "destinationChainId": 10,
+      "message": "0x... (encoded payload from step 1)",
+      "signatures": "0x... (crafted signature from step 1)"
+     },
+     "description": "Attacker submits the signed message to the bridge contract, claiming it originated from `destinationChainId` 10. The signature is valid, and the nonce check `!processedNonces[10][999]` passes.",
+     "waypoint": {
+      "predicate": "RoninBridgeManager.processedNonces(10, 999) == true"
+     },
+     "step": 2,
+     "params": {
+      "destinationChainId": 10,
+      "message": "0x... (encoded payload from step 1)",
+      "signatures": "0x... (crafted signature from step 1)"
+     }
+    },
+    {
+     "action": "call",
+     "chain": "source",
+     "target": "RoninBridgeManager",
+     "function": "processWithdrawal(uint256,bytes,bytes)",
+     "parameters": {
+      "destinationChainId": 20,
+      "message": "0x... (SAME encoded payload from step 1)",
+      "signatures": "0x... (SAME crafted signature from step 1)"
+     },
+     "description": "Attacker immediately re-submits the exact same message and signature, but now claims it originated from `destinationChainId` 20. The signature is still valid for the message payload, and the nonce check `!processedNonces[20][999]` also passes, as the nonce was only marked as used for chain 10.",
+     "waypoint": {
+      "predicate": "RoninBridgeManager.processedNonces(20, 999) == true && WrappedToken('0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2').balanceOf('0xDeaDBeefDeaDBeefDeaDBeefDeaDBeefDeaDBeef') == 200000000000000000000"
+     },
+     "step": 3,
+     "params": {
+      "destinationChainId": 20,
+      "message": "0x... (SAME encoded payload from step 1)",
+      "signatures": "0x... (SAME crafted signature from step 1)"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker, having compromised a quorum of validator keys (5 of 9), crafts a malicious withdrawal message payload and signs its hash. The payload itself does not include the destination chain ID."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker submits the signed message to the bridge contract, claiming it originated from `destinationChainId` 10. The signature is valid, and the nonce check `!processedNonces[10][999]` passes."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker immediately re-submits the exact same message and signature, but now claims it originated from `destinationChainId` 20. The signature is still valid for the message payload, and the nonce check `!processedNonces[20][999]` also passes, as the nonce was only marked as used for chain 10."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_reentrancy_unlock_01",
+   "target_invariant": "unlock_consumes_nonce",
+   "vulnerability_class": "reentrancy",
+   "confidence": 0.9,
+   "retrieved_exploits": [
+    "nomad_20220801",
+    "socket_20240116"
+   ],
+   "description": "An attacker exploits a re-entrancy vulnerability in the unlock/withdraw process. The bridge contract checks if a nonce has been used, then performs an external call (token transfer) before marking the nonce as processed. The attacker deploys a malicious token contract with a hook (e.g., ERC777's `tokensToSend`) that re-enters the withdraw function with the same valid signed message. This allows the nonce check to pass a second time, resulting in a double withdrawal of funds before the nonce is finally marked as processed.",
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "destination",
+     "action_type": "transaction",
+     "target": {
+      "node_id": "DestinationBridge"
+     },
+     "function": "burn",
+     "parameters": {
+      "token": "0xBAD0...C0DE",
+      "recipient": "0xATT4...C477",
+      "amount": "100000000000000000000"
+     },
+     "description": "Attacker burns 100 malicious, re-entrancy-capable tokens on the destination chain. This generates a valid event with `burnNonce=1337`.",
+     "step": 1,
+     "params": {
+      "token": "0xBAD0...C0DE",
+      "recipient": "0xATT4...C477",
+      "amount": "100000000000000000000"
+     }
+    },
+    {
+     "action_id": 2,
+     "chain": "offchain",
+     "action_type": "relay",
+     "target": {
+      "node_id": "Validator"
+     },
+     "parameters": {
+      "mode": "faithful",
+      "payload": {
+       "burnNonce": 1337,
+       "token": "0xBAD0...C0DE",
+       "recipient": "0x4774...3377",
+       "amount": "100000000000000000000"
+      }
+     },
+     "description": "Validators observe the burn event and faithfully sign a withdrawal message authorizing the release of 100 tokens to the attacker's malicious contract `0x4774...3377` on the source chain.",
+     "step": 2,
+     "params": {
+      "mode": "faithful",
+      "payload": {
+       "burnNonce": 1337,
+       "token": "0xBAD0...C0DE",
+       "recipient": "0x4774...3377",
+       "amount": "100000000000000000000"
+      }
+     }
+    },
+    {
+     "action_id": 3,
+     "chain": "source",
+     "action_type": "transaction",
+     "target": {
+      "node_id": "RoninBridgeManager"
+     },
+     "function": "withdraw",
+     "parameters": {
+      "signedMessage": "<signed_payload_from_action_2>"
+     },
+     "waypoints": [
+      {
+       "type": "predicate",
+       "label": "nonce_is_unused",
+       "expression": "RoninBridgeManager.processedNonces[destinationChainId][1337] == false"
+      }
+     ],
+     "description": "Attacker initiates the first withdrawal by calling the public `withdraw` function with the valid signed message. This function will verify signatures and then call the internal `unlock` function.",
+     "step": 3,
+     "params": {
+      "signedMessage": "<signed_payload_from_action_2>"
+     }
+    },
+    {
+     "action_id": 4,
+     "chain": "source",
+     "action_type": "internal_call",
+     "caller": {
+      "node_id": "RoninBridgeManager"
+     },
+     "target": {
+      "node_id": "WrappedToken"
+     },
+     "function": "transfer",
+     "parameters": {
+      "to": "0x4774...3377",
+      "amount": "100000000000000000000"
+     },
+     "description": "Inside `unlock`, the bridge transfers the malicious token. The token's transfer hook is triggered, pausing this execution context and initiating the re-entrancy attack.",
+     "step": 4,
+     "params": {
+      "to": "0x4774...3377",
+      "amount": "100000000000000000000"
+     },
+     "from": {
+      "node_id": "RoninBridgeManager"
+     }
+    },
+    {
+     "action_id": 5,
+     "chain": "source",
+     "action_type": "transaction",
+     "caller": {
+      "node_id": "AttackerContract",
+      "address": "0x4774...3377"
+     },
+     "target": {
+      "node_id": "RoninBridgeManager"
+     },
+     "function": "withdraw",
+     "parameters": {
+      "signedMessage": "<signed_payload_from_action_2>"
+     },
+     "waypoints": [
+      {
+       "type": "predicate",
+       "label": "nonce_still_unused",
+       "expression": "RoninBridgeManager.processedNonces[destinationChainId][1337] == false"
+      }
+     ],
+     "description": "The attacker's contract `0x4774...3377` re-enters `withdraw` with the same signed message. The nonce check passes again because the first call has not yet updated the `processedNonces` mapping.",
+     "step": 5,
+     "params": {
+      "signedMessage": "<signed_payload_from_action_2>"
+     },
+     "from": {
+      "node_id": "AttackerContract",
+      "address": "0x4774...3377"
+     }
+    },
+    {
+     "action_id": 6,
+     "chain": "source",
+     "action_type": "internal_call",
+     "caller": {
+      "node_id": "RoninBridgeManager"
+     },
+     "target": {
+      "node_id": "WrappedToken"
+     },
+     "function": "transfer",
+     "parameters": {
+      "to": "0x4774...3377",
+      "amount": "100000000000000000000"
+     },
+     "waypoints": [
+      {
+       "type": "predicate",
+       "label": "attacker_paid_twice",
+       "expression": "WrappedToken.balanceOf(0x4774...3377) == 200000000000000000000"
+      }
+     ],
+     "description": "The bridge executes the token transfer a second time. The attacker has now received 200 tokens for a 100-token burn. The re-entrant call completes, marks the nonce as used, and returns. Then the original call resumes and also marks the nonce as used, but the funds are already stolen.",
+     "step": 6,
+     "params": {
+      "to": "0x4774...3377",
+      "amount": "100000000000000000000"
+     },
+     "from": {
+      "node_id": "RoninBridgeManager"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker burns 100 malicious, re-entrancy-capable tokens on the destination chain. This generates a valid event with `burnNonce=1337`."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Validators observe the burn event and faithfully sign a withdrawal message authorizing the release of 100 tokens to the attacker's malicious contract `0x4774...3377` on the source chain."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker initiates the first withdrawal by calling the public `withdraw` function with the valid signed message. This function will verify signatures and then call the internal `unlock` function."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Inside `unlock`, the bridge transfers the malicious token. The token's transfer hook is triggered, pausing this execution context and initiating the re-entrancy attack."
+    },
+    {
+     "waypoint_id": "w5",
+     "after_step": 5,
+     "predicate": "step_5_executed",
+     "description": "The attacker's contract `0x4774...3377` re-enters `withdraw` with the same signed message. The nonce check passes again because the first call has not yet updated the `processedNonces` mapping."
+    },
+    {
+     "waypoint_id": "w6",
+     "after_step": 6,
+     "predicate": "step_6_executed",
+     "description": "The bridge executes the token transfer a second time. The attacker has now received 200 tokens for a 100-token burn. The re-entrant call completes, marks the nonce as used, and returns. Then the original call resumes and also marks the nonce as used, but the funds are already stolen."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_refund_doublespend_01",
+   "target_invariant": "refund_only_after_timeout",
+   "vulnerability_class": "state_synchronization_failure",
+   "confidence": 1.0,
+   "description": "An attacker exploits a lack of cross-chain state verification in the refund process. After their funds are successfully bridged to the destination chain, they wait for the timeout period to elapse on the source chain. They then call the refund function, which only checks for the timeout and not whether the funds were already claimed on the destination. This allows the attacker to receive their original deposit back, effectively doubling their funds at the expense of the bridge's liquidity pool.",
+   "retrieved_exploits": [
+    "nomad_20220802"
+   ],
+   "actions": [
+    {
+     "step": 1,
+     "chain": "source",
+     "contract": "RoninBridgeManager",
+     "function": "lock",
+     "params": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "100000000000000000000"
+     },
+     "description": "Attacker initiates a standard cross-chain transfer by locking 100 WETH in the source bridge contract.",
+     "waypoint": {
+      "predicate": "RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) >= 100e18"
+     }
+    },
+    {
+     "step": 2,
+     "chain": "relay",
+     "action": "relay_message",
+     "mode": "faithful",
+     "params": {
+      "depositId": "DEPOSIT_ID_FROM_STEP_1"
+     },
+     "description": "A faithful relay processes the deposit. The corresponding wrapped tokens are minted to the attacker's address on the destination chain.",
+     "waypoint": {
+      "predicate": "destination.WrappedToken.balanceOf(attacker) == 100e18"
+     }
+    },
+    {
+     "step": 3,
+     "chain": "source",
+     "action": "advance_time",
+     "params": {
+      "seconds": "86401"
+     },
+     "description": "Attacker waits for the refund timeout period (e.g., 24 hours) to elapse. This is a fuzzer action to simulate the passage of time.",
+     "waypoint": {
+      "predicate": "source.block.timestamp >= deposit[DEPOSIT_ID_FROM_STEP_1].timestamp + REFUND_TIMEOUT"
+     }
+    },
+    {
+     "step": 4,
+     "chain": "source",
+     "contract": "RoninBridgeManager",
+     "function": "refund",
+     "params": {
+      "depositId": "DEPOSIT_ID_FROM_STEP_1"
+     },
+     "description": "Attacker calls the refund function (inferred from invariant). The contract validates that the timeout has passed but fails to verify that the deposit has already been processed on the destination chain. The refund succeeds, returning the original 100 WETH to the attacker.",
+     "waypoint": {
+      "predicate": "RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) < initial_locked_balance"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 100000000000000000000",
+     "description": "Attacker initiates a standard cross-chain transfer by locking 100 WETH in the source bridge contract."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "relay.message_count > 0",
+     "description": "A faithful relay processes the deposit. The corresponding wrapped tokens are minted to the attacker's address on the destination chain."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker waits for the refund timeout period (e.g., 24 hours) to elapse. This is a fuzzer action to simulate the passage of time."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "Attacker calls the refund function (inferred from invariant). The contract validates that the timeout has passed but fails to verify that the deposit has already been processed on the destination chain. The refund succeeds, returning the original 100 WETH to the attacker."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_refund_after_mint_01",
+   "target_invariant": "no_refund_if_relayed",
+   "vulnerability_class": "improper_state_validation",
+   "confidence": 0.7,
+   "description": "A malicious user exploits a flaw in the off-chain validator logic. After a legitimate deposit and mint, the user requests a 'refund' for the deposit. The validators, failing to check the destination chain for the corresponding mint, incorrectly sign an 'unlock' message. The user then submits this message to the source chain bridge to withdraw their original deposit, effectively duplicating their funds.",
+   "retrieved_exploits": [
+    "bridgemutual_20220507",
+    "anyswap_xscope",
+    "nerve_20211115"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "source",
+     "actor": "User",
+     "target": "RoninBridgeManager",
+     "function": "lock",
+     "parameters": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "100000000000000000000"
+     },
+     "description": "Attacker locks 100 WETH in the source chain bridge.",
+     "waypoint": {
+      "type": "predicate",
+      "value": "RoninBridgeManager.totalLocked(WETH) >= 100e18"
+     },
+     "step": 1,
+     "params": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "100000000000000000000"
+     }
+    },
+    {
+     "action_id": 2,
+     "chain": "relay",
+     "actor": "Validator",
+     "relay_action": "submit_to_destination",
+     "parameters": {
+      "mode": "faithful"
+     },
+     "description": "A faithful validator/relayer observes the lock, signs a mint authorization, and relays it to the destination chain. The attacker receives 100 wrapped WETH.",
+     "waypoint": {
+      "type": "predicate",
+      "value": "DestinationWrappedWETH.balanceOf(User) == 100e18"
+     },
+     "step": 2,
+     "params": {
+      "mode": "faithful"
+     }
+    },
+    {
+     "action_id": 3,
+     "chain": "offchain",
+     "actor": "Validator",
+     "description": "Attacker waits for a refund timeout period to pass and requests a refund. The validator software, which is buggy or compromised, checks the timeout but fails to check the destination chain state. A quorum of validators sign an 'unlock' message for the original deposit.",
+     "waypoint": {
+      "type": "predicate",
+      "value": "attacker.has_valid_multisig_for_unlock == true"
+     },
+     "step": 3,
+     "params": {}
+    },
+    {
+     "action_id": 4,
+     "chain": "source",
+     "actor": "User",
+     "target": "RoninBridgeManager",
+     "function": "withdraw",
+     "parameters": {
+      "message": "0x... (unlock message for 100 WETH)",
+      "signatures": "0x... (signatures from compromised/buggy validators)"
+     },
+     "description": "Attacker calls the public 'withdraw' function with the fraudulently obtained signatures. The contract verifies the signatures and calls the internal 'unlock' function, releasing the original 100 WETH back to the attacker.",
+     "waypoint": {
+      "type": "predicate",
+      "value": "User.balanceOf(WETH) > initial_balance"
+     },
+     "step": 4,
+     "params": {
+      "message": "0x... (unlock message for 100 WETH)",
+      "signatures": "0x... (signatures from compromised/buggy validators)"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+     "description": "Attacker locks 100 WETH in the source chain bridge."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "relay.message_count > 0",
+     "description": "A faithful validator/relayer observes the lock, signs a mint authorization, and relays it to the destination chain. The attacker receives 100 wrapped WETH."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker waits for a refund timeout period to pass and requests a refund. The validator software, which is buggy or compromised, checks the timeout but fails to check the destination chain state. A quorum of validators sign an 'unlock' message for the original deposit."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Attacker calls the public 'withdraw' function with the fraudulently obtained signatures. The contract verifies the signatures and calls the internal 'unlock' function, releasing the original 100 WETH back to the attacker."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_reentrancy_refund_01",
+   "target_invariant": "refund_reverts_lock_state",
+   "vulnerability_class": "re_entrancy",
+   "confidence": 0.9,
+   "description": "A re-entrancy vulnerability in a hypothetical `refund` function allows an attacker to withdraw their deposit multiple times before the deposit status is updated. This causes the bridge's internal `totalLocked` accounting to become inconsistent with its actual token balance, leading to a direct loss of funds from the bridge.",
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "source",
+     "target": {
+      "node_id": "RoninBridgeManager"
+     },
+     "function": "lock(address,uint256)",
+     "parameters": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "100000000000000000000"
+     },
+     "caller": "ATTACKER_CONTRACT",
+     "value_wei": "0",
+     "description": "Attacker, via a malicious contract, locks 100 WETH in the bridge. This increases `totalLocked` and creates a pending deposit record with a unique `depositId`.",
+     "waypoints": [
+      "let pre_attack_locked = RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2)",
+      "RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) == pre_attack_locked + 100e18"
+     ],
+     "step": 1,
+     "params": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "100000000000000000000"
+     },
+     "from": "ATTACKER_CONTRACT"
+    },
+    {
+     "action_id": 2,
+     "chain": "source",
+     "target": {
+      "node_id": "RoninBridgeManager"
+     },
+     "function": "refund(bytes32)",
+     "parameters": {
+      "depositId": "DEPOSIT_ID_FROM_STEP_1"
+     },
+     "caller": "ATTACKER_CONTRACT",
+     "value_wei": "0",
+     "description": "Attacker contract calls the `refund` function. The vulnerable function transfers WETH to the attacker contract *before* updating the deposit state. The attacker's contract fallback/receive hook is triggered by the WETH transfer.",
+     "waypoints": [],
+     "step": 2,
+     "params": {
+      "depositId": "DEPOSIT_ID_FROM_STEP_1"
+     },
+     "from": "ATTACKER_CONTRACT"
+    },
+    {
+     "action_id": 3,
+     "chain": "source",
+     "target": {
+      "node_id": "RoninBridgeManager"
+     },
+     "function": "refund(bytes32)",
+     "parameters": {
+      "depositId": "DEPOSIT_ID_FROM_STEP_1"
+     },
+     "caller": "ATTACKER_CONTRACT",
+     "value_wei": "0",
+     "description": "Inside the fallback hook, the attacker contract immediately calls `refund` on the same `depositId` again. Since the deposit has not yet been marked as 'refunded', the checks pass and a second 100 WETH transfer is initiated.",
+     "waypoints": [
+      "let pre_attack_balance = WETH.balanceOf(RoninBridgeManager)",
+      "let pre_attack_attacker_balance = WETH.balanceOf(ATTACKER_CONTRACT)"
+     ],
+     "step": 3,
+     "params": {
+      "depositId": "DEPOSIT_ID_FROM_STEP_1"
+     },
+     "from": "ATTACKER_CONTRACT"
+    },
+    {
+     "action_id": 4,
+     "chain": "source",
+     "target": {
+      "node_id": "RoninBridgeManager"
+     },
+     "function": "N/A (State Verification)",
+     "parameters": {},
+     "caller": "N/A",
+     "value_wei": "0",
+     "description": "The re-entrant call completes, followed by the original call. The state is updated only once, decrementing `totalLocked` by 100 WETH. However, the bridge has actually transferred 200 WETH, creating a 100 WETH deficit.",
+     "waypoints": [
+      "RoninBridgeManager.totalLocked(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2) == pre_attack_locked",
+      "WETH.balanceOf(RoninBridgeManager) == pre_attack_balance - 100e18",
+      "WETH.balanceOf(ATTACKER_CONTRACT) == pre_attack_attacker_balance + 100e18"
+     ],
+     "step": 4,
+     "params": {},
+     "from": "N/A"
+    }
+   ],
+   "retrieved_exploits": [
+    "synapse_20211109"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker, via a malicious contract, locks 100 WETH in the bridge. This increases `totalLocked` and creates a pending deposit record with a unique `depositId`."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker contract calls the `refund` function. The vulnerable function transfers WETH to the attacker contract *before* updating the deposit state. The attacker's contract fallback/receive hook is triggered by the WETH transfer."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Inside the fallback hook, the attacker contract immediately calls `refund` on the same `depositId` again. Since the deposit has not yet been marked as 'refunded', the checks pass and a second 100 WETH transfer is initiated."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "The re-entrant call completes, followed by the original call. The state is updated only once, decrementing `totalLocked` by 100 WETH. However, the bridge has actually transferred 200 WETH, creating a 100 WETH deficit."
+    }
+   ]
+  },
+  {
+   "scenario_id": "ronin_validator_takeover_via_key_compromise",
+   "target_invariant": "validator_set_management_authorization",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.9,
+   "description": "An attacker compromises a majority of the validator private keys (5 out of 9), enabling them to forge valid multi-signature messages. They use this power to add their own malicious address to the validator set, violating the principle that only legitimate governance can manage validators. This gives the attacker persistent control over the bridge for future exploits.",
+   "retrieved_exploits": [
+    "ronin_20220323",
+    "fegtoken_20240220"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "offchain",
+     "action_type": "actor_behavior",
+     "actor": "Attacker",
+     "target": "Validator",
+     "description": "PRECONDITION: Attacker compromises 5 of the 9 validator private keys through a combination of social engineering and exploiting a vulnerable, whitelisted RPC service of a third-party validator.",
+     "waypoints": [
+      {
+       "type": "pre",
+       "predicate": "RoninBridgeManager.getValidatorIndices().length == 9"
+      }
+     ],
+     "step": 1,
+     "params": {}
+    },
+    {
+     "action_id": 2,
+     "chain": "offchain",
+     "action_type": "actor_behavior",
+     "actor": "Attacker",
+     "target": "Attacker",
+     "description": "Attacker crafts a malicious governance message to call `addValidator` with their own controlled address as the new validator. They then sign this message's hash with the 5 compromised private keys.",
+     "parameters": {
+      "message_payload": "calldata(addValidator(address: attacker_validator_addr))",
+      "signing_keys": [
+       "compromised_key_1",
+       "compromised_key_2",
+       "compromised_key_3",
+       "compromised_key_4",
+       "compromised_key_5"
+      ]
+     },
+     "step": 2,
+     "params": {
+      "message_payload": "calldata(addValidator(address: attacker_validator_addr))",
+      "signing_keys": [
+       "compromised_key_1",
+       "compromised_key_2",
+       "compromised_key_3",
+       "compromised_key_4",
+       "compromised_key_5"
+      ]
+     }
+    },
+    {
+     "action_id": 3,
+     "chain": "source",
+     "action_type": "contract_call",
+     "contract": "RoninBridgeManager",
+     "function": "submitSignatures",
+     "parameters": {
+      "message": "governance_message_from_step_2",
+      "signatures": "aggregated_signatures_from_step_2"
+     },
+     "description": "EXECUTE: Attacker submits the malicious governance message and the aggregated valid signatures to the bridge manager contract. The contract verifies that 5/9 validators have signed, satisfying the threshold, and executes the payload, adding the attacker's address to the validator set.",
+     "waypoints": [
+      {
+       "type": "post",
+       "predicate": "RoninBridgeManager.getValidatorIndices().length == 10"
+      },
+      {
+       "type": "post",
+       "predicate": "RoninBridgeManager.isValidator(attacker_validator_addr) == true"
+      }
+     ],
+     "step": 3,
+     "params": {
+      "message": "governance_message_from_step_2",
+      "signatures": "aggregated_signatures_from_step_2"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "PRECONDITION: Attacker compromises 5 of the 9 validator private keys through a combination of social engineering and exploiting a vulnerable, whitelisted RPC service of a third-party validator."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker crafts a malicious governance message to call `addValidator` with their own controlled address as the new validator. They then sign this message's hash with the 5 compromised private keys."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "EXECUTE: Attacker submits the malicious governance message and the aggregated valid signatures to the bridge manager contract. The contract verifies that 5/9 validators have signed, satisfying the threshold, and executes the payload, adding the attacker's address to the validator set."
+    }
+   ]
+  }
+ ]
 }

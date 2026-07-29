@@ -1,0 +1,314 @@
+{
+  "bridge_name": "ronin",
+  "version": "1.0",
+  "nodes": [
+    {
+      "node_id": "RoninBridgeManager",
+      "node_type": "contract",
+      "chain": "source",
+      "address": "this",
+      "functions": []
+    },
+    {
+      "node_id": "User",
+      "node_type": "actor",
+      "chain": "source",
+      "address": "msg.sender / recipient",
+      "functions": []
+    },
+    {
+      "node_id": "WrappedToken",
+      "node_type": "contract",
+      "chain": "source",
+      "address": "token parameter",
+      "functions": []
+    },
+    {
+      "node_id": "Validator",
+      "node_type": "actor",
+      "chain": "offchain",
+      "address": "multisig signer",
+      "functions": []
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "e1",
+      "src": "User",
+      "dst": "RoninBridgeManager",
+      "label": "deposit",
+      "token": "WrappedToken",
+      "conditions": [
+        "require(registered[token], \"RoninBridge: token not registered\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(registered[token], \"RoninBridge: token not registered\")"
+          }
+        }
+      ],
+      "function_signature": "lock(address,uint256)"
+    },
+    {
+      "edge_id": "e2",
+      "src": "RoninBridgeManager",
+      "dst": "User",
+      "label": "withdraw",
+      "token": "WrappedToken",
+      "conditions": [
+        "require(msg.sender == address(this), \"RoninBridge: only via multisig\")",
+        "require(totalLocked[token] >= amount, \"RoninBridge: overdraw\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(msg.sender == address(this), \"RoninBridge: only via multisig\")"
+          }
+        },
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(totalLocked[token] >= amount, \"RoninBridge: overdraw\")"
+          }
+        }
+      ],
+      "function_signature": "unlock(address,address,uint256)"
+    },
+    {
+      "edge_id": "e3",
+      "src": "WrappedToken",
+      "dst": "User",
+      "label": "mint",
+      "token": "self",
+      "conditions": [],
+      "condition_objects": [],
+      "function_signature": "mint(address,uint256)"
+    },
+    {
+      "edge_id": "e4",
+      "src": "User",
+      "dst": "User",
+      "label": "transfer",
+      "token": "self",
+      "conditions": [
+        "require(balanceOf[msg.sender] >= amount, \"WrappedToken: balance\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(balanceOf[msg.sender] >= amount, \"WrappedToken: balance\")"
+          }
+        }
+      ],
+      "function_signature": "transfer(address,uint256)"
+    },
+    {
+      "edge_id": "e5",
+      "src": "User",
+      "dst": "User",
+      "label": "transfer",
+      "token": "self",
+      "conditions": [
+        "require(a >= amount, \"WrappedToken: allowance\")",
+        "require(balanceOf[from] >= amount, \"WrappedToken: balance\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(a >= amount, \"WrappedToken: allowance\")"
+          }
+        },
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(balanceOf[from] >= amount, \"WrappedToken: balance\")"
+          }
+        }
+      ],
+      "function_signature": "transferFrom(address,address,uint256)"
+    }
+  ],
+  "invariants": [
+    {
+      "invariant_id": "total_supply_matches_total_locked",
+      "category": "asset_conservation",
+      "description": "The total supply of a wrapped token on the destination chain must equal the total amount of the corresponding original token locked in the source chain's bridge contract.",
+      "predicate": "sum(minted_amounts) - sum(burned_amounts) == sum(locked_amounts) - sum(unlocked_amounts)",
+      "solidity_assertion": "assert(DestinationToken.totalSupply() == SourceBridge.totalLocked(address(OriginalToken)));",
+      "related_edges": [
+        "e1",
+        "e2",
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "no_unlock_overdraft",
+      "category": "asset_conservation",
+      "description": "The bridge contract cannot unlock more tokens than are currently held in its locked balance for that specific token.",
+      "predicate": "unlock_amount <= totalLocked[token]",
+      "solidity_assertion": "require(totalLocked[token] >= amount, \"RoninBridge: overdraw\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "lock_updates_balance_correctly",
+      "category": "asset_conservation",
+      "description": "Upon a successful deposit (lock), the bridge's internal tracking of locked assets for that token must increase by the exact deposit amount.",
+      "predicate": "totalLocked_post = totalLocked_pre + amount",
+      "solidity_assertion": "uint256 preLocked = totalLocked[token]; lock(token, amount); assert(totalLocked[token] == preLocked + amount);",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "unlock_updates_balance_correctly",
+      "category": "asset_conservation",
+      "description": "Upon a successful withdrawal (unlock), the bridge's internal tracking of locked assets must decrease by the exact withdrawal amount.",
+      "predicate": "totalLocked_post = totalLocked_pre - amount",
+      "solidity_assertion": "uint256 preLocked = totalLocked[token]; unlock(token, recipient, amount); assert(totalLocked[token] == preLocked - amount);",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "erc20_transfers_conserve_supply",
+      "category": "asset_conservation",
+      "description": "Standard token transfers (transfer, transferFrom) must not alter the token's total supply.",
+      "predicate": "totalSupply_post_transfer == totalSupply_pre_transfer",
+      "solidity_assertion": "uint256 preSupply = totalSupply(); transfer(recipient, amount); assert(totalSupply() == preSupply);",
+      "related_edges": [
+        "e4",
+        "e5"
+      ]
+    },
+    {
+      "invariant_id": "mint_authorization",
+      "category": "authorization",
+      "description": "Minting of wrapped tokens can only be initiated by the authorized bridge contract on the destination chain, preventing unauthorized supply inflation.",
+      "predicate": "caller(mint) == BridgeContract",
+      "solidity_assertion": "require(msg.sender == IBridge.BRIDGE_CONTRACT, \"WrappedToken: Caller is not the bridge\");",
+      "related_edges": [
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "unlock_authorization",
+      "category": "authorization",
+      "description": "Unlocking tokens on the source chain requires a valid, multi-signed message from the validator quorum, proving a corresponding burn on the destination chain.",
+      "predicate": "isSignedByQuorum(unlock_message)",
+      "solidity_assertion": "require(_verifyValidatorSignatures(messageHash, signatures), \"RoninBridge: Invalid validator signatures\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "deposit_token_must_be_registered",
+      "category": "authorization",
+      "description": "Users can only deposit tokens that have been explicitly whitelisted or registered by the bridge governance.",
+      "predicate": "isRegistered(token) == true",
+      "solidity_assertion": "require(registered[token], \"RoninBridge: token not registered\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "governance_controls_token_registration",
+      "category": "authorization",
+      "description": "Only the designated owner or governance contract can add or remove tokens from the registered list.",
+      "predicate": "caller(addToken) == owner",
+      "solidity_assertion": "require(msg.sender == owner(), \"Ownable: caller is not the owner\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "mint_uniqueness_via_nonce",
+      "category": "uniqueness",
+      "description": "A specific deposit event from the source chain, identified by a unique nonce, can only be used once to mint tokens on the destination chain.",
+      "predicate": "!isProcessed(deposit_nonce)",
+      "solidity_assertion": "require(!processedNonces[sourceChainId][depositNonce], \"Bridge: Message already processed\");",
+      "related_edges": [
+        "e1",
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "mint_consumes_nonce",
+      "category": "uniqueness",
+      "description": "After a successful mint operation, the corresponding deposit nonce must be marked as processed to prevent replay.",
+      "predicate": "isProcessed_post(deposit_nonce) == true",
+      "solidity_assertion": "processedNonces[sourceChainId][depositNonce] = true; assert(processedNonces[sourceChainId][depositNonce] == true);",
+      "related_edges": [
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "unlock_uniqueness_via_nonce",
+      "category": "uniqueness",
+      "description": "A specific burn event from the destination chain, identified by a unique nonce, can only be used once to unlock tokens on the source chain.",
+      "predicate": "!isProcessed(burn_nonce)",
+      "solidity_assertion": "require(!processedNonces[destinationChainId][burnNonce], \"Bridge: Message already processed\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "unlock_consumes_nonce",
+      "category": "uniqueness",
+      "description": "After a successful unlock operation, the corresponding burn nonce must be marked as processed to prevent replay.",
+      "predicate": "isProcessed_post(burn_nonce) == true",
+      "solidity_assertion": "processedNonces[destinationChainId][burnNonce] = true; assert(processedNonces[destinationChainId][burnNonce] == true);",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "refund_only_after_timeout",
+      "category": "timeliness",
+      "description": "A user can only claim a refund for a locked deposit if a predefined timeout period has elapsed and the transaction has not been relayed.",
+      "predicate": "block.timestamp >= deposit.timestamp + TIMEOUT_PERIOD",
+      "solidity_assertion": "require(block.timestamp >= deposits[depositId].timestamp + REFUND_TIMEOUT, \"Bridge: Timeout has not passed\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "no_refund_if_relayed",
+      "category": "timeliness",
+      "description": "A refund cannot be processed for a deposit that has already been successfully relayed and resulted in a mint on the destination chain.",
+      "predicate": "cannot refund if isRelayed(depositId)",
+      "solidity_assertion": "require(!isDepositRelayed(depositId), \"Bridge: Deposit has already been processed\");",
+      "related_edges": [
+        "e1",
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "refund_reverts_lock_state",
+      "category": "asset_conservation",
+      "description": "A successful refund must return the exact amount of the original deposit and correctly decrement the total locked amount for that token.",
+      "predicate": "totalLocked_post_refund = totalLocked_pre_refund - deposit.amount",
+      "solidity_assertion": "uint256 preLocked = totalLocked[deposit.token]; refund(depositId); assert(totalLocked[deposit.token] == preLocked - deposit.amount);",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "validator_set_management_authorization",
+      "category": "authorization",
+      "description": "Only the bridge owner or governance can modify the set of active validators.",
+      "predicate": "caller(addValidator) == owner && caller(removeValidator) == owner",
+      "solidity_assertion": "modifier onlyGovernance() { require(msg.sender == governance, \"!gov\"); _; }",
+      "related_edges": [
+        "e2",
+        "e3"
+      ]
+    }
+  ]
+}

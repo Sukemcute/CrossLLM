@@ -1,0 +1,289 @@
+{
+  "bridge_name": "orbit",
+  "version": "1.0",
+  "nodes": [
+    {
+      "node_id": "OrbitVault",
+      "node_type": "contract",
+      "chain": "source",
+      "address": "self",
+      "functions": []
+    },
+    {
+      "node_id": "WrappedToken",
+      "node_type": "contract",
+      "chain": "source",
+      "address": "token",
+      "functions": []
+    },
+    {
+      "node_id": "User",
+      "node_type": "actor",
+      "chain": "source",
+      "address": "msg.sender",
+      "functions": []
+    },
+    {
+      "node_id": "Recipient",
+      "node_type": "actor",
+      "chain": "source",
+      "address": "recipient",
+      "functions": []
+    },
+    {
+      "node_id": "Signers",
+      "node_type": "actor",
+      "chain": "offchain",
+      "address": "signers_",
+      "functions": []
+    },
+    {
+      "node_id": "NullAddress",
+      "node_type": "special",
+      "chain": "destination",
+      "address": "0x0000000000000000000000000000000000000000",
+      "functions": []
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "e1",
+      "src": "User",
+      "dst": "OrbitVault",
+      "label": "lock",
+      "token": "WrappedToken",
+      "conditions": [],
+      "condition_objects": [],
+      "function_signature": "lock(address,uint256)"
+    },
+    {
+      "edge_id": "e2",
+      "src": "OrbitVault",
+      "dst": "Recipient",
+      "label": "unlock",
+      "token": "WrappedToken",
+      "conditions": [
+        "require(msg.sender == address(this), \"OrbitVault: only via multisig\")",
+        "require(totalLocked[token] >= amount, \"OrbitVault: overdraw\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(msg.sender == address(this), \"OrbitVault: only via multisig\")"
+          }
+        },
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(totalLocked[token] >= amount, \"OrbitVault: overdraw\")"
+          }
+        }
+      ],
+      "function_signature": "unlock(address,address,uint256)"
+    },
+    {
+      "edge_id": "e3",
+      "src": "NullAddress",
+      "dst": "User",
+      "label": "mint",
+      "token": "WrappedToken",
+      "conditions": [],
+      "condition_objects": [],
+      "function_signature": "mint(address,uint256)"
+    },
+    {
+      "edge_id": "e4",
+      "src": "User",
+      "dst": "User",
+      "label": "transfer",
+      "token": "WrappedToken",
+      "conditions": [
+        "require(balanceOf[msg.sender] >= amount, \"WrappedToken: balance\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(balanceOf[msg.sender] >= amount, \"WrappedToken: balance\")"
+          }
+        }
+      ],
+      "function_signature": "transfer(address,uint256)"
+    },
+    {
+      "edge_id": "e5",
+      "src": "User",
+      "dst": "User",
+      "label": "transfer_from",
+      "token": "WrappedToken",
+      "conditions": [
+        "require(a >= amount, \"WrappedToken: allowance\")",
+        "require(balanceOf[from] >= amount, \"WrappedToken: balance\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(a >= amount, \"WrappedToken: allowance\")"
+          }
+        },
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(balanceOf[from] >= amount, \"WrappedToken: balance\")"
+          }
+        }
+      ],
+      "function_signature": "transferFrom(address,address,uint256)"
+    }
+  ],
+  "invariants": [
+    {
+      "invariant_id": "asset_conservation_total",
+      "category": "asset_conservation",
+      "description": "The total amount of a token locked in the source chain vault must equal the total supply of its corresponding wrapped token on the destination chain.",
+      "predicate": "∀ token: OrbitVault.totalLocked(token) == WrappedToken(token).totalSupply()",
+      "solidity_assertion": "assert(vault.totalLocked(token) == wrappedToken.totalSupply());",
+      "related_edges": [
+        "e1",
+        "e2",
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "vault_solvency",
+      "category": "asset_conservation",
+      "description": "The OrbitVault contract's actual token balance must always be greater than or equal to its internally tracked total of locked assets.",
+      "predicate": "∀ token: token.balanceOf(OrbitVault.address) >= OrbitVault.totalLocked(token)",
+      "solidity_assertion": "assert(token.balanceOf(address(this)) >= totalLocked[token]);",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "lock_increases_total_locked",
+      "category": "asset_conservation",
+      "description": "A successful lock operation must increase the total locked amount by exactly the amount locked.",
+      "predicate": "POST(totalLocked[token]) == PRE(totalLocked[token]) + amount",
+      "solidity_assertion": "uint256 preLocked = totalLocked[token]; lock(token, amount); assert(totalLocked[token] == preLocked + amount);",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "unlock_decreases_total_locked",
+      "category": "asset_conservation",
+      "description": "A successful unlock operation must decrease the total locked amount by exactly the amount unlocked.",
+      "predicate": "POST(totalLocked[token]) == PRE(totalLocked[token]) - amount",
+      "solidity_assertion": "uint256 preLocked = totalLocked[token]; unlock(token, recipient, amount); assert(totalLocked[token] == preLocked - amount);",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "unlock_overdraw_protection",
+      "category": "asset_conservation",
+      "description": "An unlock operation cannot release more tokens than are currently held and accounted for in the vault.",
+      "predicate": "unlock.amount <= totalLocked[token]",
+      "solidity_assertion": "require(totalLocked[token] >= amount, \"OrbitVault: overdraw\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "mint_authorization",
+      "category": "authorization",
+      "description": "Minting new wrapped tokens can only be initiated by an authorized address (e.g., a bridge relayer contract or owner).",
+      "predicate": "msg.sender == WrappedToken.minter",
+      "solidity_assertion": "require(hasRole(MINTER_ROLE, msg.sender), \"Caller is not a minter\");",
+      "related_edges": [
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "unlock_authorization_by_signature",
+      "category": "authorization",
+      "description": "An unlock operation must be authorized by a valid set of signatures from the trusted Signers, verifying a burn event on the destination chain.",
+      "predicate": "verifySignatures(messageHash, signatures) >= threshold",
+      "solidity_assertion": "require(areSignaturesValid(requiredSigners, messageHash, signatures), \"Invalid signatures for unlock\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "recipient_integrity",
+      "category": "authorization",
+      "description": "The recipient of minted tokens on the destination chain must match the recipient specified in the original, signed lock message.",
+      "predicate": "mint.recipient == signedMessage.recipient",
+      "solidity_assertion": "require(recipient == signedMessage.recipient, \"Recipient mismatch\");",
+      "related_edges": [
+        "e1",
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "mint_nonce_uniqueness",
+      "category": "uniqueness",
+      "description": "A cross-chain message from the source chain (identified by a nonce) can only be used once to mint tokens on the destination chain.",
+      "predicate": "isUsedNonce(sourceChainId, nonce) == false",
+      "solidity_assertion": "require(!usedNonces[sourceChainId][nonce], \"Bridge: message already processed\");",
+      "related_edges": [
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "unlock_nonce_uniqueness",
+      "category": "uniqueness",
+      "description": "A burn message from the destination chain (identified by a nonce) can only be used once to unlock tokens on the source chain.",
+      "predicate": "isUsedNonce(destChainId, nonce) == false",
+      "solidity_assertion": "require(!processedBurnNonces[destChainId][nonce], \"Bridge: burn message already processed\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "nonce_marked_as_used_after_mint",
+      "category": "uniqueness",
+      "description": "After a message is successfully used to mint, its nonce must be marked as used to prevent replays.",
+      "predicate": "POST(usedNonces[sourceChainId][nonce]) == true",
+      "solidity_assertion": "bool preUsed = usedNonces[sourceChainId][nonce]; mint(...); assert(usedNonces[sourceChainId][nonce] && !preUsed);",
+      "related_edges": [
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "refund_before_timeout",
+      "category": "timeliness",
+      "description": "A user cannot claim a refund for a locked asset before the predefined timeout period has elapsed.",
+      "predicate": "block.timestamp < lock.timestamp + TIMEOUT_PERIOD",
+      "solidity_assertion": "require(block.timestamp >= locks[lockId].timestamp + TIMEOUT, \"Timeout has not passed\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "no_refund_if_minted",
+      "category": "timeliness",
+      "description": "A refund cannot be claimed for a lock transaction that has already been successfully processed and minted on the destination chain.",
+      "predicate": "locks[lockId].status != MINTED",
+      "solidity_assertion": "require(processedLocks[lockId].status != Status.Completed, \"Lock has already been processed\");",
+      "related_edges": [
+        "e1",
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "no_mint_if_refunded",
+      "category": "timeliness",
+      "description": "Tokens cannot be minted for a lock transaction that has already been refunded to the user on the source chain.",
+      "predicate": "locks[lockId].status != REFUNDED",
+      "solidity_assertion": "require(processedLocks[lockId].status != Status.Refunded, \"Lock has already been refunded\");",
+      "related_edges": [
+        "e1",
+        "e3"
+      ]
+    }
+  ]
+}

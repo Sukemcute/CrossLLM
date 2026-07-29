@@ -3,66 +3,115 @@
   "version": "1.0",
   "nodes": [
     {
-      "node_id": "MockToken",
-      "node_type": "token",
+      "node_id": "E01",
+      "node_type": "token_contract",
       "chain": "source",
-      "address": "0x0",
+      "address": "self",
+      "functions": []
+    },
+    {
+      "node_id": "E02",
+      "node_type": "actor",
+      "chain": "offchain",
+      "address": "unknown",
+      "functions": []
+    },
+    {
+      "node_id": "E03",
+      "node_type": "actor",
+      "chain": "source",
+      "address": "0x0000000000000000000000000000000000000000",
+      "functions": []
+    },
+    {
+      "node_id": "SocketGateway",
+      "node_type": "bridge_contract",
+      "chain": "source",
+      "address": "self",
       "functions": []
     },
     {
       "node_id": "User",
       "node_type": "actor",
       "chain": "offchain",
-      "address": "0x0",
+      "address": "msg.sender",
       "functions": []
     },
     {
-      "node_id": "SocketGateway",
+      "node_id": "TokenOwner",
+      "node_type": "actor",
+      "chain": "offchain",
+      "address": "fromUser",
+      "functions": []
+    },
+    {
+      "node_id": "Recipient",
+      "node_type": "actor",
+      "chain": "offchain",
+      "address": "recipient",
+      "functions": []
+    },
+    {
+      "node_id": "MockToken",
+      "node_type": "token_contract",
+      "chain": "source",
+      "address": "fromToken/toToken",
+      "functions": []
+    },
+    {
+      "node_id": "RouteImplementation",
       "node_type": "contract",
       "chain": "source",
-      "address": "",
+      "address": "routes[routeId]",
       "functions": []
     },
     {
       "node_id": "SwapImplementationStub",
       "node_type": "contract",
       "chain": "source",
-      "address": "",
+      "address": "not_specified",
+      "functions": []
+    },
+    {
+      "node_id": "ExternalCaller",
+      "node_type": "actor",
+      "chain": "offchain",
+      "address": "not_specified",
       "functions": []
     }
   ],
   "edges": [
     {
       "edge_id": "e1",
-      "src": "MockToken",
-      "dst": "User",
+      "src": "E03",
+      "dst": "E02",
       "label": "mint",
-      "token": "MockToken",
+      "token": "E01",
       "conditions": [],
       "condition_objects": [],
       "function_signature": "mint(address,uint256)"
     },
     {
       "edge_id": "e2",
-      "src": "User",
-      "dst": "User",
+      "src": "E02",
+      "dst": "E02",
       "label": "transfer",
-      "token": "MockToken",
+      "token": "E01",
       "conditions": [
-        "allowance >= amount",
-        "balance >= amount"
+        "require(allowance[from][msg.sender] >= amount, \"MockToken: allowance\")",
+        "require(balanceOf[from] >= amount, \"MockToken: balance\")"
       ],
       "condition_objects": [
         {
           "type": "balance",
           "params": {
-            "expression": "allowance >= amount"
+            "expression": "require(allowance[from][msg.sender] >= amount, \"MockToken: allowance\")"
           }
         },
         {
           "type": "balance",
           "params": {
-            "expression": "balance >= amount"
+            "expression": "require(balanceOf[from] >= amount, \"MockToken: balance\")"
           }
         }
       ],
@@ -70,18 +119,18 @@
     },
     {
       "edge_id": "e3",
-      "src": "User",
+      "src": "TokenOwner",
       "dst": "SocketGateway",
-      "label": "withdraw",
-      "token": "MockToken",
+      "label": "deposit",
+      "token": "fromToken",
       "conditions": [
-        "require(impl != address(0))"
+        "require(impl != address(0), \"SocketGateway: unknown route\")"
       ],
       "condition_objects": [
         {
           "type": "generic",
           "params": {
-            "expression": "require(impl != address(0))"
+            "expression": "require(impl != address(0), \"SocketGateway: unknown route\")"
           }
         }
       ],
@@ -89,201 +138,208 @@
     },
     {
       "edge_id": "e4",
-      "src": "SocketGateway",
-      "dst": "User",
+      "src": "MockToken",
+      "dst": "Recipient",
       "label": "mint",
-      "token": "MockToken",
-      "conditions": [],
-      "condition_objects": [],
+      "token": "toToken",
+      "conditions": [
+        "require(impl != address(0), \"SocketGateway: unknown route\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(impl != address(0), \"SocketGateway: unknown route\")"
+          }
+        }
+      ],
       "function_signature": "performAction(uint32,address,address,uint256,address,address,bytes)"
     }
   ],
   "invariants": [
     {
-      "invariant_id": "ac_total_supply_consistency",
+      "invariant_id": "asset_conservation_total_supply_matches_locked",
       "category": "asset_conservation",
-      "description": "The total supply of MockToken must always equal the sum of all user balances plus the amount currently locked in the gateway.",
-      "predicate": "MockToken.totalSupply() == lockedAmount() + Σ_{u∈users} balanceOf(u)",
-      "solidity_assertion": "require(MockToken.totalSupply() == lockedAmount() + totalUserBalances(), \"Supply mismatch\");",
-      "related_edges": [
-        "e1",
-        "e3",
-        "e4"
-      ]
-    },
-    {
-      "invariant_id": "ac_locked_vs_minted_balance",
-      "category": "asset_conservation",
-      "description": "The cumulative amount minted to users (edges e1 and e4) must never exceed the cumulative amount locked by withdrawals (edge e3) plus collected fees.",
-      "predicate": "totalMinted() <= totalLocked() + totalFeesCollected()",
-      "solidity_assertion": "require(totalMinted() <= totalLocked() + totalFeesCollected(), \"Mint exceeds locked+fees\");",
-      "related_edges": [
-        "e1",
-        "e3",
-        "e4"
-      ]
-    },
-    {
-      "invariant_id": "ac_fee_non_negative",
-      "category": "asset_conservation",
-      "description": "Fees collected by the bridge must always be a non‑negative amount.",
-      "predicate": "totalFeesCollected() >= 0",
-      "solidity_assertion": "require(totalFeesCollected() >= 0, \"Negative fees\");",
+      "description": "The total supply of a wrapped token on the destination chain must not exceed the total amount of the corresponding native token locked in the bridge on the source chain.",
+      "predicate": "totalSupply(wrappedToken) <= totalLocked(nativeToken)",
+      "solidity_assertion": "assert(WrappedToken.totalSupply() <= SocketGateway.totalLocked(nativeToken));",
       "related_edges": [
         "e3",
         "e4"
       ]
     },
     {
-      "invariant_id": "ac_no_negative_balance",
+      "invariant_id": "asset_conservation_deposit_amount_integrity",
       "category": "asset_conservation",
-      "description": "No user balance may become negative after any transfer or withdrawal.",
-      "predicate": "balanceOf(user) >= 0 ∀ user",
-      "solidity_assertion": "require(balanceOf(msg.sender) >= 0, \"Negative balance\");",
+      "description": "Upon deposit, the increase in the bridge's token balance must exactly match the deposited amount specified in the transaction.",
+      "predicate": "balanceOf(SocketGateway)_after - balanceOf(SocketGateway)_before == amount",
+      "solidity_assertion": "require(token.balanceOf(address(this)) - preBalance == amount, \"SocketGateway: incorrect transfer amount\");",
       "related_edges": [
-        "e2",
         "e3"
       ]
     },
     {
-      "invariant_id": "ac_total_locked_not_exceed_total_supply",
+      "invariant_id": "asset_conservation_zero_amount_rejection",
       "category": "asset_conservation",
-      "description": "The amount locked in the gateway can never be larger than the total token supply.",
-      "predicate": "totalLocked() <= MockToken.totalSupply()",
-      "solidity_assertion": "require(totalLocked() <= MockToken.totalSupply(), \"Locked exceeds supply\");",
+      "description": "A bridge transaction initiated with a zero amount must be rejected to prevent spamming and wasting gas.",
+      "predicate": "amount > 0",
+      "solidity_assertion": "require(amount > 0, \"SocketGateway: amount must be positive\");",
       "related_edges": [
         "e3"
       ]
     },
     {
-      "invariant_id": "auth_withdraw_impl_nonzero",
-      "category": "authorization",
-      "description": "A withdrawal (edge e3) may only be executed when the implementation address is set.",
-      "predicate": "impl != address(0) when e3 is called",
-      "solidity_assertion": "require(impl != address(0), \"Implementation not set\");",
+      "invariant_id": "asset_conservation_mint_amount_le_deposit",
+      "category": "asset_conservation",
+      "description": "The amount of tokens minted on the destination chain must not exceed the amount locked on the source chain, accounting for fees.",
+      "predicate": "mintAmount <= depositedAmount - fee",
+      "solidity_assertion": "require(mintAmount <= originalDeposit.amount, \"Socket: mint amount exceeds deposit\");",
       "related_edges": [
-        "e3"
+        "e3",
+        "e4"
       ]
     },
     {
-      "invariant_id": "auth_mint_requires_verified_relay",
+      "invariant_id": "authorization_valid_route_required",
       "category": "authorization",
-      "description": "Minting to the user via the gateway (edge e4) is allowed only after the corresponding relay message has been verified.",
-      "predicate": "verifiedRelay[msgId] == true when e4 is executed",
-      "solidity_assertion": "require(verifiedRelay[_msgId], \"Relay not verified\");",
+      "description": "All bridging actions must be performed through a valid, registered route implementation.",
+      "predicate": "routes[routeId] != address(0)",
+      "solidity_assertion": "require(routes[routeId] != address(0), \"SocketGateway: unknown route\");",
+      "related_edges": [
+        "e3",
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "authorization_owner_manages_routes",
+      "category": "authorization",
+      "description": "Only the designated owner of the bridge contract can add, update, or remove bridging routes.",
+      "predicate": "msg.sender == owner",
+      "solidity_assertion": "require(msg.sender == owner(), \"Ownable: caller is not the owner\");",
+      "related_edges": [
+        "e3",
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "authorization_mint_requires_verified_message",
+      "category": "authorization",
+      "description": "Minting of assets on the destination chain must be authorized by a valid message (e.g., signed by a relayer) originating from the source chain action.",
+      "predicate": "isSignatureValid(message, signature)",
+      "solidity_assertion": "require(SignatureVerifier.isValid(validatorSignature, messageHash), \"Socket: invalid signature\");",
       "related_edges": [
         "e4"
       ]
     },
     {
-      "invariant_id": "auth_transfer_requires_allowance",
+      "invariant_id": "authorization_user_approval_for_deposit",
       "category": "authorization",
-      "description": "A token transferFrom (edge e2) must only succeed when the spender has sufficient allowance.",
-      "predicate": "allowance[owner][msg.sender] >= amount when e2 is called",
-      "solidity_assertion": "require(allowance[owner][msg.sender] >= amount, \"Insufficient allowance\");",
-      "related_edges": [
-        "e2"
-      ]
-    },
-    {
-      "invariant_id": "auth_mint_only_by_gateway",
-      "category": "authorization",
-      "description": "Mint operations (edges e1 and e4) can only be invoked by authorized contracts: the token contract for e1 and the SocketGateway for e4.",
-      "predicate": "(msg.sender == address(MockToken)) for e1 && (msg.sender == address(SocketGateway)) for e4",
-      "solidity_assertion": "if (edgeId == \"e1\") { require(msg.sender == address(MockToken), \"Unauthorized mint\"); } else if (edgeId == \"e4\") { require(msg.sender == address(SocketGateway), \"Unauthorized mint\"); }",
-      "related_edges": [
-        "e1",
-        "e4"
-      ]
-    },
-    {
-      "invariant_id": "auth_withdraw_only_by_user",
-      "category": "authorization",
-      "description": "A withdrawal (edge e3) must be initiated by the token holder who owns the locked amount.",
-      "predicate": "msg.sender == tokenOwner when e3 is called",
-      "solidity_assertion": "require(msg.sender == tokenOwner, \"Only token owner can withdraw\");",
+      "description": "The bridge contract must have sufficient ERC20 allowance from the user to pull the specified amount of tokens for the deposit.",
+      "predicate": "allowance(user, bridge) >= amount",
+      "solidity_assertion": "require(token.allowance(fromUser, address(this)) >= amount, \"ERC20: insufficient allowance\");",
       "related_edges": [
         "e3"
       ]
     },
     {
-      "invariant_id": "uniq_nonce_used_once_withdraw",
+      "invariant_id": "authorization_recipient_not_zero",
+      "category": "authorization",
+      "description": "The recipient address for a cross-chain transfer cannot be the zero address to prevent accidental burning of funds.",
+      "predicate": "recipient != address(0)",
+      "solidity_assertion": "require(recipient != address(0), \"SocketGateway: recipient cannot be zero address\");",
+      "related_edges": [
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "authorization_route_impl_not_zero",
+      "category": "authorization",
+      "description": "When registering a new route, the implementation address cannot be the zero address.",
+      "predicate": "newImpl != address(0)",
+      "solidity_assertion": "require(newImpl != address(0), \"SocketGateway: implementation cannot be zero address\");",
+      "related_edges": [
+        "e3",
+        "e4"
+      ]
+    },
+    {
+      "invariant_id": "uniqueness_message_consumption",
       "category": "uniqueness",
-      "description": "Each withdrawal nonce must be marked as used after a successful e3 execution and cannot be reused.",
-      "predicate": "!usedNonce[nonce] before e3 && usedNonce[nonce] = true after e3",
-      "solidity_assertion": "require(!usedNonce[_nonce], \"Nonce already used\"); usedNonce[_nonce] = true;",
-      "related_edges": [
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "uniq_nonce_used_once_mint",
-      "category": "uniqueness",
-      "description": "Each mint nonce (used in e4) must be unique and cannot be processed more than once.",
-      "predicate": "!usedNonce[nonce] before e4 && usedNonce[nonce] = true after e4",
-      "solidity_assertion": "require(!usedNonce[_nonce], \"Nonce already used for mint\"); usedNonce[_nonce] = true;",
+      "description": "Each cross-chain message, identified by a unique nonce, can only be processed once on the destination chain to prevent replay attacks.",
+      "predicate": "!isProcessed(nonce)",
+      "solidity_assertion": "require(!processedNonces[nonce], \"Socket: message already processed\");",
       "related_edges": [
         "e4"
       ]
     },
     {
-      "invariant_id": "uniq_message_processed_once",
+      "invariant_id": "uniqueness_nonce_is_marked_used",
       "category": "uniqueness",
-      "description": "A relay message identifier may be processed only a single time across the bridge.",
-      "predicate": "!processedMessage[msgId] before processing && processedMessage[msgId] = true after processing",
-      "solidity_assertion": "require(!processedMessage[_msgId], \"Message already processed\"); processedMessage[_msgId] = true;",
+      "description": "After a cross-chain message is successfully processed, its nonce must be marked as used to prevent future replays.",
+      "predicate": "isProcessed(nonce)_after",
+      "solidity_assertion": "assert(processedNonces[nonce] == true);",
       "related_edges": [
         "e4"
       ]
     },
     {
-      "invariant_id": "uniq_relay_id_unique",
+      "invariant_id": "uniqueness_refund_claim",
       "category": "uniqueness",
-      "description": "The bridge must reject any incoming relay with an identifier that collides with an existing one.",
-      "predicate": "relayId not in existingRelayIds when new relay arrives",
-      "solidity_assertion": "require(!existingRelayIds.contains(_relayId), \"Relay ID collision\");",
+      "description": "A user can claim a refund for a specific failed or timed-out transaction only once.",
+      "predicate": "!isRefunded(nonce)",
+      "solidity_assertion": "require(!refundedNonces[nonce], \"Socket: refund already claimed\");",
+      "related_edges": [
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_refund_after_timeout",
+      "category": "timeliness",
+      "description": "A user can only claim a refund for a locked deposit after a predefined timeout period has expired.",
+      "predicate": "block.timestamp > depositTimestamp(nonce) + TIMEOUT",
+      "solidity_assertion": "require(block.timestamp > depositTimestamps[nonce] + TIMEOUT_PERIOD, \"Socket: timeout period has not elapsed\");",
+      "related_edges": [
+        "e3"
+      ]
+    },
+    {
+      "invariant_id": "timeliness_execution_before_timeout",
+      "category": "timeliness",
+      "description": "A relayer cannot execute a cross-chain message on the destination chain if the message has expired (i.e., the timeout period has passed).",
+      "predicate": "block.timestamp <= messageTimestamp + TIMEOUT",
+      "solidity_assertion": "require(block.timestamp <= message.timestamp + TIMEOUT_PERIOD, \"Socket: message has expired\");",
       "related_edges": [
         "e4"
       ]
     },
     {
-      "invariant_id": "timelock_refund_after_timeout",
+      "invariant_id": "timeliness_deposit_timestamp_recorded",
       "category": "timeliness",
-      "description": "Locked assets become refundable only after the timeout period has elapsed.",
-      "predicate": "block.timestamp >= lockTimestamp[nonce] + timeoutPeriod when refund is called",
-      "solidity_assertion": "require(block.timestamp >= lockTimestamp[_nonce] + timeoutPeriod, \"Refund too early\");",
+      "description": "The timestamp of a new deposit must be recorded to enable timeout and refund logic.",
+      "predicate": "depositTimestamp(nonce) == block.timestamp",
+      "solidity_assertion": "assert(depositTimestamps[nonce] == block.timestamp);",
       "related_edges": [
         "e3"
       ]
     },
     {
-      "invariant_id": "timelock_no_early_refund",
-      "category": "timeliness",
-      "description": "The contract must reject any refund attempt before the timeout expires.",
-      "predicate": "block.timestamp < lockTimestamp[nonce] + timeoutPeriod ⇒ refund reverts",
-      "solidity_assertion": "if (block.timestamp < lockTimestamp[_nonce] + timeoutPeriod) { revert(\"Refund not yet allowed\"); }",
+      "invariant_id": "asset_conservation_no_ether_leak",
+      "category": "asset_conservation",
+      "description": "The bridge contract should not hold any unaccounted-for Ether, ensuring all native currency is either used for gas or part of a formal bridging process.",
+      "predicate": "balance(this) == expectedBalance",
+      "solidity_assertion": "assert(address(this).balance == 0);",
       "related_edges": [
         "e3"
       ]
     },
     {
-      "invariant_id": "timelock_lock_timestamp_monotonic",
-      "category": "timeliness",
-      "description": "The lock timestamp recorded for a nonce must never decrease on subsequent calls.",
-      "predicate": "newLockTimestamp >= previousLockTimestamp for the same nonce",
-      "solidity_assertion": "require(newLockTimestamp >= lockTimestamp[_nonce], \"Lock timestamp decreased\");",
+      "invariant_id": "authorization_external_call_whitelisted",
+      "category": "authorization",
+      "description": "If a route can trigger external contract calls, the target contract address must be on a pre-approved whitelist.",
+      "predicate": "isWhitelisted(externalCall.target)",
+      "solidity_assertion": "require(isWhitelisted(externalCall.target), \"Socket: external call to non-whitelisted contract\");",
       "related_edges": [
-        "e3"
-      ]
-    },
-    {
-      "invariant_id": "timelock_timeout_nonzero",
-      "category": "timeliness",
-      "description": "The timeout period configured for the bridge must be a positive non‑zero value.",
-      "predicate": "timeoutPeriod > 0",
-      "solidity_assertion": "require(timeoutPeriod > 0, \"Timeout must be > 0\");",
-      "related_edges": [
-        "e3"
+        "e4"
       ]
     }
   ]

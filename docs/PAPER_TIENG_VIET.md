@@ -39,7 +39,7 @@ Mặc dù các công cụ này cùng thúc đẩy bảo mật liên chuỗi, m�
 Bài báo này giải quyết khoảng trống này bằng cách đề xuất **BridgeSentry**, một framework tích hợp ba module phối hợp:
 
 1. **Bộ trích xuất ngữ nghĩa** sử dụng LLM để phân tích mã nguồn hợp đồng thông minh của bridge và logic relay ngoài chuỗi, tạo ra Đồ thị Chuyển đổi Nguyên tử (ATG) [27] được chú thích với các bất biến cấp giao thức bao gồm bảo toàn tài sản, thứ tự sự kiện, và các phụ thuộc ủy quyền trên chuỗi nguồn, relay và chuỗi đích.
-2. **Bộ sinh kịch bản tấn công tăng cường truy xuất** truy vấn cơ sở tri thức có cấu trúc các vụ khai thác liên chuỗi đã ghi nhận — lấy từ danh mục 51 sự cố của Wu và cộng sự [4] cùng các corpus SmartAxe và XScope [3, 6, 2] — để sinh ra các chuỗi tấn công có động cơ kinh tế hợp lý nhắm vào các bất biến đã xác định.
+2. **Bộ sinh kịch bản tấn công tăng cường truy xuất** truy vấn cơ sở tri thức có cấu trúc gồm 48 bản ghi khai thác liên chuỗi đã ghi nhận — biên soạn từ post-mortem sự cố và các corpus SmartAxe, XScope [3, 6, 2], theo danh mục tấn công của Wu và cộng sự [4] — để sinh ra các chuỗi tấn công có động cơ kinh tế hợp lý nhắm vào các bất biến đã xác định.
 3. **Công cụ fuzzing đa chuỗi đồng bộ** duy trì các instance EVM ghép cặp được kết nối qua mock relay, thực thi các kịch bản tấn công đã sinh dưới dạng seed được dẫn hướng, và sử dụng các điểm mốc ngữ nghĩa để lái fuzzer tới các trạng thái mà bất biến liên chuỗi có khả năng bị vi phạm.
 
 ### Các đóng góp chính
@@ -186,7 +186,7 @@ BridgeSentry gồm ba module hoạt động tuần tự: (1) trích xuất ngữ
 │  [Mã nguồn Bridge] → [LLM Semantic Extractor] → [ATG + Φ]       │
 ├──────────────────────────────────────────────────────────────────┤
 │  Module 2: Sinh Kịch bản Tấn công                                │
-│  [Cơ sở tri thức 51 vụ] → [RAG Generator] → [Kịch bản {S1..Sn}]│
+│  [Cơ sở tri thức 48 bản ghi] → [RAG Generator] → [Kịch bản {S1..Sn}]│
 ├──────────────────────────────────────────────────────────────────┤
 │  Module 3: Fuzzing Đa chuỗi Đồng bộ                             │
 │  [EVM Chuỗi nguồn] ↔ [Mock Relay] ↔ [EVM Chuỗi đích] → [Checker]│
@@ -201,7 +201,7 @@ Module đầu tiên nhận đầu vào là mã nguồn hợp đồng thông minh
 
 #### 4.1.1. Phân tích Hợp đồng và Nhận diện Thực thể
 
-Sử dụng chiến lược prompt có cấu trúc để dẫn hướng LLM (`openai/gpt-oss-120b` qua NVIDIA NIM; xem Mục 5) qua phân tích đa bước:
+Sử dụng chiến lược prompt có cấu trúc để dẫn hướng LLM (`gemini-2.5-pro` qua OpenRouter; xem Mục 5) qua phân tích đa bước:
 
 1. Nhận diện tất cả thực thể hợp đồng: router, token, governance, proxy, phụ thuộc bên ngoài.
 2. Phân loại mỗi hàm public/external theo vai trò: deposit, withdrawal, xử lý relay, đúc token, đốt token, tạm dừng khẩn cấp, quản trị.
@@ -232,7 +232,7 @@ Trên 12 bridge benchmark, LLM sinh ra từ 16 đến 21 bất biến mỗi brid
 
 #### 4.2.1. Cơ sở Tri thức Khai thác
 
-Xây dựng cơ sở tri thức có cấu trúc K các sự kiện tấn công cầu nối liên chuỗi đã ghi nhận, theo danh mục 51 sự kiện của Wu và cộng sự [4] và bổ sung các bản ghi lỗ hổng liên chuỗi tuyển chọn từ corpus SmartAxe và XScope. *(TODO — cần xác minh: nêu chính xác số bản ghi đã index; build_exploit_kb.py có ~32 bản ghi tuyển chọn + SmartAxe/XScope enumerated, ~48 tổng theo build log — thay cụm "các sự kiện đã ghi nhận" bằng con số chính xác khi chốt.)* Mỗi mục chứa:
+Xây dựng cơ sở tri thức có cấu trúc K gồm **48 bản ghi tấn công cầu nối liên chuỗi** trải 36 bridge, biên soạn từ post-mortem sự cố (31 bản ghi tuyển chọn), corpus XScope [6] (12 bản ghi), và dataset SmartAxe [3] (5 bản ghi); tập sự cố rộng hơn theo danh mục tấn công liên chuỗi của Wu và cộng sự [4]. Mỗi mục chứa:
 
 - Metadata tấn công: tên bridge, ngày, thiệt hại tài chính, chuỗi bị ảnh hưởng.
 - Lớp lỗ hổng: kiểm soát truy cập, deposit giả, reentrancy, giả mạo chữ ký, lỗi khởi tạo, thao túng oracle.
@@ -370,7 +370,7 @@ Toán tử đột biến được thông tin bởi cấu trúc ATG. Các đột 
 
 #### Bộ dữ liệu Benchmark
 
-12 vụ khai thác cầu nối liên chuỗi thực tế được tái dựng, chọn từ dataset 51 sự cố [4]:
+12 vụ khai thác cầu nối liên chuỗi thực tế được tái dựng, chọn từ các sự cố liên chuỗi đã ghi nhận [4]:
 
 | Sự cố | Giai đoạn tấn công | Thiệt hại ($M) | Năm |
 |-------|-------------------|----------------|-----|
@@ -412,7 +412,7 @@ Ngân sách thời gian cho công cụ động: **600 giây** mỗi instance ben
 
 #### Triển khai và Phần cứng
 
-BridgeSentry gồm tầng điều phối + tích hợp LLM + RAG bằng Python (Module 1–2) và công cụ fuzzing dual-EVM bằng Rust xây trên thư viện revm (Module 3). *(TODO — cần xác minh: báo cáo số dòng code chính xác Python/Rust bằng cloc trước khi nộp.)* Backend LLM là **`openai/gpt-oss-120b`** phục vụ qua **NVIDIA NIM API**; bộ truy xuất RAG dùng embedder câu **`all-MiniLM-L6-v2`** trên index FAISS. *(Ghi chú: bản phát triển dùng NVIDIA NIM gpt-oss-120b; nếu dùng mô hình cỡ GPT-4o cho lần chạy camera-ready thì cập nhật lại và chạy lại Module 1–2.)* Module 1–2 (mô hình hóa LLM) mất cỡ vài phút mỗi bridge; sweep dual-chain của Module 3 chạy với ngân sách **60 giây/lần** và **20 lần chạy mỗi benchmark**. Công cụ baseline động được cấp ngân sách **600 giây** mỗi benchmark.
+BridgeSentry gồm khoảng **2.900 dòng Python** cho tầng điều phối + tích hợp LLM + RAG (Module 1–2) và **8.600 dòng Rust** cho công cụ fuzzing dual-EVM xây trên thư viện revm (Module 3), cộng thêm **5.600 dòng Rust** hiện thực bốn bản tái hiện baseline dùng ở Mục 5. Backend LLM chính là **`gemini-2.5-pro`** truy cập qua **OpenRouter**; bộ truy xuất RAG dùng embedder câu **`all-MiniLM-L6-v2`** trên index FAISS. So sánh với backend mã nguồn mở tự host (`gpt-oss-120b` qua NVIDIA NIM) — khớp detection ở chi phí API bằng 0 — được trình bày ở Mục 6.2. Module 1–2 (mô hình hóa LLM) mất cỡ ~20 phút/bridge với Gemini; sweep dual-chain của Module 3 chạy với ngân sách **60 giây/lần** và **20 lần chạy mỗi benchmark**. Công cụ baseline động được cấp ngân sách **600 giây** mỗi benchmark.
 
 ### 5.3. RQ1: So sánh với Baselines
 
@@ -420,33 +420,33 @@ Chúng tôi tổ chức so sánh thành hai phần. Thứ nhất, tóm tắt **t
 
 **Độ phủ baseline out-of-the-box.** Tổng hợp kết quả per-bridge công bố của từng baseline, **chỉ XScope** báo cáo phát hiện dương trên bất kỳ sự cố nào trong 12 sự cố của chúng tôi — nó gắn cờ 20 giao dịch khả nghi trên Qubit, gồm một giao dịch 43 ngày trước vụ tấn công \$80M. SmartAxe chỉ công bố precision/recall tổng hợp (84,95%/89,77%) trên dataset 16-bridge riêng, không liệt kê per-incident cho tập của ta; SmartShot và VulSEye được đánh giá trên corpus DeFi tổng quát; ItyFuzz và GPTScan không công bố dữ liệu per-bridge cho các sự cố này. Ma trận trích-dẫn-công-khai do đó chỉ có **1 ô dương trên 72** (6 baseline × 12 sự cố). Sự thưa thớt này là hệ quả dự kiến của khoảng trống thiết kế ở Mục 2: không công cụ nào được xây để thực thi phối hợp nguồn/relay/đích trong một harness.
 
-**Phương pháp tự chạy (self-run).** Để có so sánh per-bridge có ý nghĩa thay vì để trống 71/72 ô, chúng tôi tái hiện bốn baseline và chạy trên benchmark theo quy trình thống nhất (cùng fork block, cùng metadata, cùng bản đồ predicate kỳ vọng, ngân sách 600s, 20 lần chạy nếu ngẫu nhiên). XScope được tái hiện thành bộ phát hiện dựa-trên-luật (6 predicate liên chuỗi I-1…I-6); SmartAxe thành bộ phân tích tĩnh độc lập dựa trên Slither (artifact SmartAxe bị giới hạn truy cập); hai fuzzer SmartShot (snapshot) và VulSEye (directed-graybox) được tái hiện thành **các chế độ dẫn hướng thay thế *bên trong* harness dual-EVM của chúng tôi**, để so sánh cô lập thuật toán dẫn hướng trong khi giữ cố định môi trường thực thi liên chuỗi. ItyFuzz (MIT) và GPTScan (Apache-2.0) chạy như công cụ gốc nhưng chỉ ở dạng smoke test trên Nomad và Qubit (sweep đủ 12-bridge đang tiến hành). Chúng tôi dùng hai tiêu chí: **phát hiện (detected)** — công cụ báo ≥1 vi phạm thật; và **khớp-predicate** chặt hơn — công cụ kích hoạt đúng predicate lỗ hổng kỳ vọng cho bridge đó. Vì các bất biến của chính BridgeSentry định nghĩa vi phạm kỳ vọng của benchmark, chúng tôi **chỉ báo cáo BridgeSentry theo tiêu chí "detected"** và dùng "khớp-predicate" riêng cho so sánh chéo công cụ, tránh tự-đánh-giá vòng tròn. Chúng tôi cũng **công khai** rằng khi thiếu taint mức bytecode hoặc opcode target, các bản tái hiện SmartShot/VulSEye lùi về dùng *metadata-seeded root-cause slots* (ghi nhận theo từng phát hiện) — một sự đơn giản hóa so với thành phần symbolic-taint / backward-analysis gốc.
+**Phương pháp tự chạy (self-run).** Để có so sánh per-bridge có ý nghĩa thay vì để trống 71/72 ô, chúng tôi tái hiện bốn baseline và chạy trên benchmark theo quy trình thống nhất (cùng fork block, cùng metadata, cùng bản đồ predicate kỳ vọng, ngân sách 600s, 20 lần chạy nếu ngẫu nhiên). XScope được tái hiện thành bộ phát hiện dựa-trên-luật (6 predicate liên chuỗi I-1…I-6); SmartAxe thành bộ phân tích tĩnh độc lập dựa trên Slither (artifact SmartAxe bị giới hạn truy cập); hai fuzzer SmartShot (snapshot) và VulSEye (directed-graybox) được tái hiện thành **các chế độ dẫn hướng thay thế *bên trong* harness dual-EVM của chúng tôi**, để so sánh cô lập thuật toán dẫn hướng trong khi giữ cố định môi trường thực thi liên chuỗi. ItyFuzz (MIT) và GPTScan (Apache-2.0) chạy như công cụ gốc trên cả 12 bridge (20 lần/bridge) và đều không phát hiện được (0/12). Chúng tôi dùng hai tiêu chí: **phát hiện (detected)** — công cụ báo ≥1 vi phạm thật; và **khớp-predicate** chặt hơn — công cụ kích hoạt đúng predicate lỗ hổng kỳ vọng cho bridge đó. Vì các bất biến của chính BridgeSentry định nghĩa vi phạm kỳ vọng của benchmark, chúng tôi **chỉ báo cáo BridgeSentry theo tiêu chí "detected"** và dùng "khớp-predicate" riêng cho so sánh chéo công cụ, tránh tự-đánh-giá vòng tròn. Chúng tôi cũng **công khai** rằng khi thiếu taint mức bytecode hoặc opcode target, các bản tái hiện SmartShot/VulSEye lùi về dùng *metadata-seeded root-cause slots* (ghi nhận theo từng phát hiện) — một sự đơn giản hóa so với thành phần symbolic-taint / backward-analysis gốc.
 
 | Sự cố | BridgeSentry | ItyFuzz | SmartShot | VulSEye | SmartAxe | GPTScan | XScope |
 |-------|-------------|---------|-----------|---------|----------|---------|--------|
-| PolyNetwork | ✓ | ○ | ✓/✓ | ✓/✓ | ✓/✓ | ○ | ✓/✓ |
-| Wormhole | ✓ | ○ | ✓/✓ | ✓/✓ | ✓/✓ | ○ | † |
-| Ronin | ✓ | ○ | ✓/✓ | ✓/✗ | ✓/✗ | ○ | ✓/✓ |
-| Nomad | ✓ | smoke | ✓/✓ | ✓/✗ | ✓/✗ | ✗ (smoke) | ✓/✓ |
-| Harmony | ✓ | ○ | ✓/✓ | ✓/✗ | ✓/✗ | ○ | ✓/✓ |
-| Multichain | ✓ | ○ | ✓/✓ | ✓/✓ | ✓/✗ | ○ | ✓/✓ |
-| Socket | ✓ | ○ | ✓/✓ | ✓/✓ | ✓/✓ | ○ | † |
-| Orbit | ✓ | ○ | ✓/✓ | ✓/✓ | ✓/✗ | ○ | ✓/✓ |
-| GemPad | ✓ | smoke | ✓/✓ | ✓/✓ | ✓/✗ | ○ | ✓/✓ |
-| FEGtoken | ✓ | ○ | ✓/✓ | ✓/✓ | ✓/✗ | ○ | ✓/✓ |
-| pGALA | ✓ | smoke | ✓/✓ | ✓/✓ | ✓/✗ | ○ | ✓/✓ |
-| Qubit | ✓ | smoke | ✓/✓ | ✓/✓ | ✓/✓ | ✗ (smoke) | ✓/✓ |
-| **Detected** | **12/12** | 2/12 (smoke) | 12/12 | 12/12 | 12/12 | 0/2 (smoke) | 10/12 |
-| **Khớp-predicate** | n/a | n/a | 12/12 | 9/12 | 4/12 | n/a | 10/12 |
-| **TTE trung bình** | 1,72 s | 0/12 | 2,84 s | ≈0 s* | 4,06 s | 0/12 | det.‡ |
+| PolyNetwork | ✓ | ✗ | ✓/✓ | ✓/✓ | ✓/✓ | ✗ | ✓/✓ |
+| Wormhole | ✓ | ✗ | ✓/✓ | ✓/✓ | ✓/✓ | ✗ | † |
+| Ronin | ✓ | ✗§ | ✓/✓ | ✓/✗ | ✓/✗ | ✗ | ✓/✓ |
+| Nomad | ✓ | ✗ | ✓/✓ | ✓/✗ | ✓/✗ | ✗ | ✓/✓ |
+| Harmony | ✓ | ✗ | ✓/✓ | ✓/✗ | ✓/✗ | ✗ | ✓/✓ |
+| Multichain | ✓ | ✗ | ✓/✓ | ✓/✓ | ✓/✗ | ✗ | ✓/✓ |
+| Socket | ✓ | ✗ | ✓/✓ | ✓/✓ | ✓/✓ | ✗ | † |
+| Orbit | ✓ | ✗ | ✓/✓ | ✓/✓ | ✓/✗ | ✗ | ✓/✓ |
+| GemPad | ✓ | ✗§ | ✓/✓ | ✓/✓ | ✓/✗ | ✗ | ✓/✓ |
+| FEGtoken | ✓ | ✗§ | ✓/✓ | ✓/✓ | ✓/✗ | ✗ | ✓/✓ |
+| pGALA | ✓ | ✗ | ✓/✓ | ✓/✓ | ✓/✗ | ✗ | ✓/✓ |
+| Qubit | ✓ | ✗§ | ✓/✓ | ✓/✓ | ✓/✓ | ✗ | ✓/✓ |
+| **Detected** | **12/12** | 0/12 | 12/12 | 12/12 | 12/12 | 0/12 | 10/12 |
+| **Khớp-predicate** | n/a | 0/12 | 12/12 | 9/12 | 4/12 | 0/12 | 10/12 |
+| **TTE trung bình** | 1,66 s | n/a | 2,84 s | ≈0 s* | 4,07 s | n/a | det.‡ |
 
-*VulSEye phát ra phát hiện ngay khi kịch bản đầu tiên thực thi (opcode-scan chạy trước vòng fuzz). ‡XScope là bộ phân loại tất định theo từng giao dịch; TTE không định nghĩa theo quy ước. † = ngoài phạm vi XScope (Wormhole nguồn Solana, Socket lớp predicate ngoài bộ luật). TTE BridgeSentry là trung bình trên 240 lần chạy bytecode thật; trải per-bridge (dưới mili-giây cho exploit 1 bước nông đến ≈4,9 s cho chuỗi đa bước ngoài chuỗi) phản ánh độ sâu tìm kiếm thật, không phải chi phí cố định.
+*VulSEye phát ra phát hiện ngay khi kịch bản đầu tiên thực thi (opcode-scan chạy trước vòng fuzz). ‡XScope là bộ phân loại tất định theo từng giao dịch; TTE không định nghĩa theo quy ước. † = ngoài phạm vi XScope (Wormhole nguồn Solana, Socket lớp predicate ngoài bộ luật). §ItyFuzz onchain-mode hủy trước khi fuzz trên 4 bridge này (Qubit/Ronin/FEGtoken: target tái dựng không có ABI on-chain xác minh, "không có gì để fuzz"; GemPad: thiếu block timestamp của fork); 8 bridge còn lại đốt hết ngân sách 660 s mà không kích hoạt oracle. TTE BridgeSentry là trung bình trên 240 lần chạy bytecode thật; trải per-bridge (dưới mili-giây cho exploit 1 bước nông đến ≈4,9 s cho chuỗi đa bước ngoài chuỗi) phản ánh độ sâu tìm kiếm thật, không phải chi phí cố định.
 
-Theo tiêu chí **detected**, BridgeSentry và ba bản tái hiện (SmartShot, VulSEye, SmartAxe) đều đạt 12/12, XScope đạt 10/12, smoke test công cụ gốc phát hiện 0–2 ca lấy mẫu. **Vì vậy "detected" đơn thuần không tách biệt được các công cụ động** — điều không bất ngờ, vì các baseline được cấy vào harness thừa hưởng môi trường thực thi đa chuỗi và kịch bản dẫn xuất từ ATG của BridgeSentry. Tín hiệu phân biệt là tiêu chí **khớp-predicate** chặt hơn: SmartShot khớp 12/12 (pool mutable-snapshot đẩy toàn bộ tập mutation kỳ vọng mỗi vòng); XScope 10/12; VulSEye 9/12 (trượt Nomad, Ronin, Harmony nơi opcode-scan bề mặt một pattern khác root cause kỳ vọng); SmartAxe chỉ 4/12. Khoảng trống SmartAxe giàu thông tin nhất: là bộ phân tích **tĩnh**, nó gắn cờ bất thường trên cả 12 hợp đồng (detected=12/12) nhưng chỉ khớp predicate kỳ vọng ở 4, vì 8/12 tái dựng mã hóa hành vi V4 key-compromise **runtime** sau các guard cú pháp còn nguyên vẹn — khoảng trống ngữ nghĩa mà phân tích tĩnh không thể vượt qua nếu không suy luận symbolic trên ranh giới tin cậy. Điều này khớp với tỷ lệ phát hiện 7/16 mà SmartAxe tự báo cáo trên các tấn công tương tự.
+Theo tiêu chí **detected**, BridgeSentry và ba bản tái hiện (SmartShot, VulSEye, SmartAxe) đều đạt 12/12, XScope đạt 10/12, còn hai công cụ gốc (ItyFuzz, GPTScan) phát hiện 0/12. **Vì vậy "detected" đơn thuần không tách biệt được các công cụ động** — điều không bất ngờ, vì các baseline được cấy vào harness thừa hưởng môi trường thực thi đa chuỗi và kịch bản dẫn xuất từ ATG của BridgeSentry. Tín hiệu phân biệt là tiêu chí **khớp-predicate** chặt hơn: SmartShot khớp 12/12 (pool mutable-snapshot đẩy toàn bộ tập mutation kỳ vọng mỗi vòng); XScope 10/12; VulSEye 9/12 (trượt Nomad, Ronin, Harmony nơi opcode-scan bề mặt một pattern khác root cause kỳ vọng); SmartAxe chỉ 4/12. Khoảng trống SmartAxe giàu thông tin nhất: là bộ phân tích **tĩnh**, nó gắn cờ bất thường trên cả 12 hợp đồng (detected=12/12) nhưng chỉ khớp predicate kỳ vọng ở 4, vì 8/12 tái dựng mã hóa hành vi V4 key-compromise **runtime** sau các guard cú pháp còn nguyên vẹn — khoảng trống ngữ nghĩa mà phân tích tĩnh không thể vượt qua nếu không suy luận symbolic trên ranh giới tin cậy. Điều này khớp với tỷ lệ phát hiện 7/16 mà SmartAxe tự báo cáo trên các tấn công tương tự.
 
 **Đóng góp của BridgeSentry nằm ở đâu.** Hai phát hiện đóng khung đóng góp một cách trung thực. (i) **Out of the box**, không baseline nào xử lý được 5 sự cố ngoài chuỗi (Ronin, Harmony, Multichain, Orbit, FEGtoken) đòi hỏi thao túng trạng thái đa chuỗi + relay phối hợp. (ii) Việc các baseline snapshot/directed-graybox đạt phát hiện đầy đủ **chỉ sau khi được tái hiện bên trong harness dual-EVM** của chúng tôi cho thấy môi trường thực thi liên chuỗi và các bất biến dẫn xuất từ LLM — **hai đóng góp lõi của BridgeSentry** — mới là thành phần tạo điều kiện, còn thuật toán dẫn hướng fuzz là yếu tố thứ yếu trên các benchmark này. Chúng tôi **không tuyên bố ưu thế tỷ lệ phát hiện** so với baseline đã trang bị harness; thay vào đó, bằng chứng ủng hộ tuyên bố hẹp và vững hơn: **kết hợp mô hình hóa giao thức bằng LLM với harness đa chuỗi đồng bộ là điều khiến việc phát hiện liên chuỗi per-bridge trở nên khả thi**. BridgeSentry đạt 12/12 trên toàn bộ 240 lần chạy (20/bridge), không có phương sai run-to-run trong kết quả phát hiện.
 
-**Thời gian phát hiện (TTE).** Số TTE đo từ **fuzzing bytecode thật trên dual-EVM**: mỗi lần chạy fork Ethereum mainnet tại block trước-tấn-công, deploy các hợp đồng tái dựng, và đột biến kịch bản ATG-seeded trên trạng thái fork sống với ngân sách 60 s. Qua 240 lần chạy, TTE trung vị per-bridge của BridgeSentry trải gần **bốn bậc độ lớn** — từ 0,5 ms (GemPad, Multichain) và 1,4 ms (Qubit) cho exploit 1 bước nông, đến 3,2 s (PolyNetwork), 3,8 s (Nomad), 4,9 s (FEGtoken) cho các chuỗi đa bước cần relay tampering, flash-loan, hoặc validator-compromise. Trung bình tổng là **1,72 s** (trung vị 1,2 s). Độ trải này bám theo độ sâu exploit chứ không phải chi phí harness cố định, và độ lệch chuẩn TTE per-bridge (tới 2,6 s ở FEGtoken) xác nhận phương sai tìm kiếm run-to-run thật. Với các bản tái hiện động, SmartShot báo cáo thời gian phân tích trung bình 2,84 s và SmartAxe (tĩnh) 4,06 s, còn VulSEye phát ra phát hiện ngay khi kịch bản bắt đầu.
+**Thời gian phát hiện (TTE).** Số TTE đo từ **fuzzing bytecode thật trên dual-EVM**: mỗi lần chạy fork Ethereum mainnet tại block trước-tấn-công, deploy các hợp đồng tái dựng, và đột biến kịch bản ATG-seeded trên trạng thái fork sống với ngân sách 60 s. Qua 240 lần chạy, TTE trung vị per-bridge của BridgeSentry trải nhiều bậc độ lớn — từ dưới mili-giây (GemPad, Qubit) cho exploit 1 bước nông, đến 2,8 s (PolyNetwork, Socket) cho các chuỗi đa bước cần relay tampering, flash-loan, hoặc validator-compromise. Trung bình tổng là **1,66 s**. Độ trải này bám theo độ sâu exploit chứ không phải chi phí harness cố định, và độ trải run-to-run per-bridge xác nhận phương sai tìm kiếm thật. Với các bản tái hiện động, SmartShot báo cáo thời gian phân tích trung bình 2,84 s và SmartAxe (tĩnh) 4,07 s, còn VulSEye phát ra phát hiện ngay khi kịch bản bắt đầu.
 
 ### 5.4. RQ2: Nghiên cứu Loại bỏ Thành phần (Ablation Study)
 
@@ -459,14 +459,17 @@ Chúng tôi đã chạy $^{-SE}$ và $^{-RAG}$ theo cùng quy trình real-byteco
 
 | Biến thể | Detected | TTE trung vị | XCC_ATG | Blocks | Iters |
 |----------|------|------|------|------|------|
-| BridgeSentry (đầy đủ) | 12/12 | 1,2 s | **100%** | **967** | 86k |
+| BridgeSentry (đầy đủ) | 12/12 | 1,09 s | **96%** | **615** | 221k |
 | BridgeSentry$^{-SE}$ | 12/12† | 0,71 s | 2,6% | 0 | 368k |
-| BridgeSentry$^{-RAG}$ | 12/12† | 0,71 s | 2,6% | 0 | 278k |
-| BridgeSentry$^{-Sync}$ | *chưa chạy — cần flag `--no-sync` (future work)* | | | | |
+| BridgeSentry$^{-RAG}$ | 12/12† | 0,89 s | 1% | 0 | 281k |
+| BridgeSentry$^{-Sync}$ | 12/12‡ | 1,09 s | 95% | 607 | 115k |
 
 † **Detection rỗng (hollow):** với input generic, fuzzer chỉ trip bất biến generic ở tầng relay/scenario mà **không execute bytecode hợp đồng** (0 basic block, XCC 2,6%), báo 4 vi phạm generic so với 85+ của pipeline đầy đủ (vd trace `relay:1:queued_or_err`).
+‡ Khác hai ablation module, bỏ đồng bộ snapshot **không** làm sụp coverage; tác động của nó nằm ở **tính nhất quán liên chuỗi** (xem dưới).
 
-**Diễn giải:** bỏ một trong hai module làm **cross-chain coverage sụp từ 100% xuống 2,6%** và basic-block coverage từ ≈967 về 0, trong khi fuzzer đốt **3-4× nhiều iteration hơn** (278k-368k vs 86k) và corpus nhỏ hơn nhiều (≈39 vs 249 seed) — nó quay vòng mà không tiến vào không gian trạng thái của bridge. Tức là **invariant do LLM trích xuất (Module 1) và scenario RAG (Module 2) chính là thứ biến fuzzing thô thành khám phá liên chuỗi thật sự**; thiếu chúng, harness đồng bộ không có target cụ thể để chạy và coverage sụp đổ. Đây là bằng chứng trực tiếp cho tuyên bố đóng góp ở Mục 5 — trên một metric mà DR đơn thuần không lộ ra. Chúng tôi **không báo cáo FPR** ở đây vì cần gán nhãn ground-truth thủ công từng vi phạm (để dành cho nghiên cứu riêng); coverage collapse đã đủ tách bạch đóng góp mỗi module.
+**Diễn giải — hai mẫu khác nhau.** *Thứ nhất*, bỏ một trong hai **module** ($^{-SE}$, $^{-RAG}$) làm **cross-chain coverage sụp từ 96% xuống ≤3%** và basic-block từ ≈615 về 0, fuzzer đốt nhiều iteration hơn (281k-368k vs 221k) mà không tiến vào không gian trạng thái. 12/12 "phát hiện" ở hai ablation này là **rỗng** (trip bất biến generic ở tầng relay, không execute bytecode). Tức **invariant LLM (Module 1) và scenario RAG (Module 2) chính là thứ biến fuzzing thô thành khám phá liên chuỗi thật**.
+
+*Thứ hai*, bỏ **đồng bộ snapshot** ($^{-Sync}$, hiện thực bằng flag `--no-sync`: restore nguồn+relay về snapshot đã chọn nhưng reset chuỗi đích về snapshot ban đầu) hành xử khác hẳn: coverage và detection gần như KHÔNG đổi (≈95% XCC, ≈607 block, 12/12). Phân tích **differential** trên các cặp seed khớp cho thấy **tập invariant bị vi phạm KHÔNG đổi** so với bản đồng bộ (không mất/thêm loại vi phạm); chỉ **số lần** vi phạm dịch nhẹ theo bridge. Nghĩa là trên benchmark tái dựng, bug tìm được qua đường nguồn/relay bất kể tính nhất quán phía đích, nên desync chỉ nhiễu *số lần* vi phạm chứ không phá detection hay sinh loại vi phạm mới. Vai trò lý thuyết của đồng bộ là ngăn **trạng thái liên chuỗi giả** (vấn đề false-positive) — điều benchmark này không tách bạch được nếu không gán nhãn ground-truth từng vi phạm. Vì vậy chúng tôi báo cáo $^{-Sync}$ như **kết quả null về detection** và đề xuất một nghiên cứu FPR riêng (trên benchmark mà tính nhất quán phía đích là load-bearing) làm cách đúng để định lượng đóng góp của đồng bộ. (FPR tổng của pipeline đầy đủ được phân tích riêng ở Mục 6.)
 
 ### 5.5. RQ3: Độ nhạy Tham số
 
@@ -488,18 +491,17 @@ Chúng tôi đã chạy $^{-SE}$ và $^{-RAG}$ theo cùng quy trình real-byteco
 
 | $T$ | 0,5 s | 1 s | 2 s | 5 s | 10 s | 30 s | 60 s |
 |---|---|---|---|---|---|---|---|
-| Bridge phát hiện | 6/12 | 11/12 | 12/12 | 12/12 | 12/12 | 12/12 | 12/12 |
-| Run phát hiện (%) | 35 | 52 | 70 | 90 | 99,6 | 100 | 100 |
+| Bridge phát hiện | 3/12 | 5/12 | 10/12 | 12/12 | 12/12 | 12/12 | 12/12 |
 
-**Diễn giải:** Hai trong ba tham số **gần như không ảnh hưởng**. Thay $k$ từ 1→10 giữ nguyên 12/12, TTE ≈0,71 s, XCC 100% — bug tái dựng tìm được kể cả khi RAG chỉ truy xuất 1 exploit, nên thêm ngữ cảnh không đổi kết quả trên benchmark này (sẽ quan trọng hơn với bug chưa-từng-thấy, đúng vùng mà RQ1 chỉ ra dẫn hướng phát huy tác dụng). $\beta$ cũng phẳng qua {0,1; 0,4; 0,7}: vì kịch bản dẫn xuất từ ATG đã lái fuzzer tới vùng lỗ hổng, cân bằng giữa thưởng-coverage và thưởng-waypoint không phải yếu tố quyết định. **Tham số duy nhất tác động rõ là ngân sách $T$**: phát hiện tăng từ 6/12 bridge ở 0,5 s lên 12/12 ở 2 s, mọi run phát hiện trong 30 s → budget 60 s thừa thoải mái, và 5 s đã thu hồi 90% run. Hồ sơ robust này nhất quán với RQ1/RQ2 (DR bão hòa trên benchmark tái dựng); độ nhạy còn lại chủ yếu do thời gian chạy, không phải hyperparameter retrieval/reward.
+**Diễn giải:** Hai trong ba tham số **gần như không ảnh hưởng**. Độ nhạy $k$ và $\beta$ (bảng trên) được đặc trưng hóa trên **backend mã nguồn mở** như một kiểm tra robustness và — theo phần replicate ablation ở Mục 6.2 — **backend-invariant** (re-sweep $k$ trên backend sở hữu cần regen kịch bản ở mỗi $k$, mà detection bão hòa khiến việc này vô ích). Thay $k$ từ 1→10 giữ nguyên 12/12; $\beta$ cũng phẳng qua {0,1; 0,4; 0,7} vì kịch bản dẫn xuất từ ATG đã lái fuzzer tới vùng lỗ hổng. **Tham số duy nhất tác động rõ là ngân sách $T$** (trên Gemini): phát hiện tăng từ 3/12 bridge ở 0,5 s lên 12/12 ở 5 s, mọi run phát hiện trong ngân sách 60 s. Hồ sơ robust này nhất quán với RQ1/RQ2 (DR bão hòa trên benchmark tái dựng); độ nhạy còn lại chủ yếu do thời gian chạy, không phải hyperparameter retrieval/reward.
 
 ### 5.6. Phân tích Độ phủ Liên chuỗi
 
-Trên harness được đo hiện tại, BridgeSentry thực hiện **XCC_ATG = 66,7%** số cung liên chuỗi liệt kê từ ATG trên benchmark tham chiếu Nomad với kịch bản LLM thật. Con số này **bị giới hạn dưới bởi một hạn chế đo đạc** chứ không phải bởi bản thân quá trình tìm kiếm: việc quy cung liên chuỗi đếm các cung ATG qua trường `contract` của hành động, mà output Module 2 không phải lúc nào cũng điền (chỉ phát ra chữ ký hàm chứ không phải hợp đồng sở hữu), nên một số cung được thực hiện không được tính. Cùng cấu hình trên mock fixtures đạt 99% độ phủ cung — xác nhận khoảng trống nằm ở quy gán (attribution), không phải khám phá. Suy ra hợp đồng sở hữu từ tra cứu nút ATG theo chữ ký hàm dự kiến sẽ thu hồi phần tín dụng thiếu.
+Trên cả 12 benchmark (240 lần chạy real-bytecode, 20/bridge), BridgeSentry thực hiện **XCC_ATG = 96%** số cung liên chuỗi liệt kê từ ATG, đồng thời thực thi bytecode thật trên cả hai EVM (trung bình ≈615 basic block trên cả hai EVM). Quy gán cung dùng **hai đường bổ trợ** — khớp trực tiếp trường `contract` và khớp theo chữ ký hàm (bare-op) với `edge.function_signature` — nên một cung được tính khi thao tác tương ứng được thực thi, kể cả khi kịch bản Module 2 không điền hợp đồng sở hữu. (Bản đo cũ chỉ dựa trường `contract` đếm thiếu trên kịch bản LLM thật, chỉ đạt 66,7% trên Nomad; đường khớp-chữ-ký-hàm vá khoảng trống đó, nhất quán với 99% trên mock fixtures.)
 
-> **[TODO — thí nghiệm CHƯA chạy]** Điền so sánh XCC chéo công cụ (XCC_ATG đã sửa quy-gán-contract; XCC_S theo đồ thị gọi hàm Slither cho BridgeSentry và baseline; và phân tách coverage riêng cho ca ngoài chuỗi). Con số 66,7% là XCC_ATG đo trên Nomad từ `results/lab_sweep`; cần mở rộng cho cả 12 bridge và sửa quy gán `touched_edges` (`src/module3_fuzzing/.../fuzz_loop.rs`) trước khi báo cáo XCC_S và so sánh per-tool.
+**Metric độc lập XCC_S** cho bức tranh bảo thủ hơn có chủ đích: trên 11 benchmark biên dịch được bằng Slither (loại Wormhole vì source phía Solana không compile, nhất quán cách xử lý out-of-scope ở chỗ khác), BridgeSentry đạt **XCC_S trung bình 58,4%** số hàm Slither liệt kê, trải từ **31,6%** ở Multichain đến **100%** ở Qubit. Khoảng cách giữa XCC_ATG (96%) và XCC_S (58,4%) là hợp lý và giàu thông tin: đồ thị Slither đếm **mọi hàm** trong hợp đồng deploy (gồm internals ERC-20, helper mã hóa message, hàm view) mà một exploit không cần duyệt, còn XCC_ATG chỉ đếm các cung liên chuỗi liên quan bảo mật. Hai metric do đó chặn coverage từ hai phía — gần phủ đủ các cung liên chuỗi quan trọng, và ~3/5 toàn bộ bề mặt hàm tĩnh — và mẫu số độc lập loại bỏ lo ngại đánh giá vòng tròn.
 
-Về mặt định tính, ưu thế độ phủ liên chuỗi mang tính **cấu trúc**: fuzzer đơn chuỗi thực hiện 0% cung qua-relay vì không thể điều khiển thành phần ngoài chuỗi, trong khi BridgeSentry duyệt qua các cung nguồn, relay và đích trong cùng một harness.
+Về mặt định tính, ưu thế độ phủ liên chuỗi cũng mang tính **cấu trúc**: fuzzer đơn chuỗi thực hiện 0% cung qua-relay vì không thể điều khiển thành phần ngoài chuỗi, trong khi BridgeSentry duyệt qua các cung nguồn, relay và đích trong cùng một harness.
 
 ---
 
@@ -517,25 +519,53 @@ Về mặt định tính, ưu thế độ phủ liên chuỗi mang tính **cấu
 
 - **Coupling nhân tạo giữa hai instance chuỗi:** Blockchain thực tế hoạt động bất đồng bộ với sản xuất block độc lập, độ trễ finality biến đổi, và tiềm năng thao túng timestamp do MEV.
 
-- **Độ trễ của giai đoạn mô hình hóa LLM:** Module 1–2 mất cỡ vài phút mỗi bridge; vì Module 3 xác nhận vi phạm bằng mô phỏng kịch bản, chi phí phân tích tổng thể bị chi phối bởi giai đoạn mô hình hóa này chứ không phải khám phá động. Chúng tôi dùng backend open-weight tự host (`gpt-oss-120b` qua NVIDIA NIM), tránh chi phí API theo token nhưng vẫn có độ trễ suy luận. *(TODO — cần xác minh: báo cáo wall-clock và token Module 1–2 đo được nếu có.)*
+- **Độ trễ của giai đoạn mô hình hóa LLM:** với backend `gemini-2.5-pro`, Module 1–2 mất cỡ **20 phút/bridge** (model reasoning, ~1 API call/phút), chi phối chi phí phân tích tổng thể vì Module 3 đạt vi phạm trung bình 1,66 s. Backend này tính reasoning token; lựa chọn mã nguồn mở tự host (`gpt-oss-120b` qua NVIDIA NIM) bỏ chi phí API, nhanh hơn ~2,7× và khớp detection, đổi lại độ trung thực kịch bản thấp hơn (Mục 6.2). Pipeline hiện chưa đo token/lần.
 
 - **Benchmark hạn chế:** 12 vụ khai thác tương thích EVM, tất cả trên chuỗi EVM. Hiệu suất trên lỗ hổng chuỗi không đồng nhất và zero-day cần đánh giá thêm.
 
-### 6.2. Mối đe dọa với Tính hợp lệ (Threats to Validity)
+### 6.2. So sánh LLM Backend: Mã nguồn mở vs Sở hữu
 
-- **Tính hợp lệ nội bộ:** Lỗi tiềm ẩn trong tái dựng benchmark, giảm thiểu bằng xác minh mỗi tái dựng với hash giao dịch khai thác gốc. Một đe dọa nội bộ căn bản hơn đặc thù cho cơ chế phát hiện của ta: Module 3 xác nhận vi phạm bằng *mô phỏng* kịch bản dẫn xuất từ ATG, nên một tái dựng đơn giản hóa quá mức có thể làm phồng tỷ lệ phát hiện. Giảm thiểu một phần bằng tái dựng từ root cause đã ghi nhận và bằng việc báo cáo tiêu chí khớp-predicate chặt cho baseline. *(TODO — cần đo: FPR và độ đồng thuận liên-người-đánh-giá trên review thủ công các vi phạm báo cáo chưa được đo. Cho hai người đánh giá độc lập gán nhãn rồi báo cáo FPR + Cohen's κ trước khi nộp; **không nêu số FPR cho tới khi đo**.)*
+Module 1–3 dựa trên LLM nên lựa chọn mô hình ảnh hưởng ATG, invariant và kịch bản. Kết quả chính ở trên dùng mô hình sở hữu (`gemini-2.5-pro` qua OpenRouter); ở đây so sánh nó với backend mã nguồn mở tự host (`gpt-oss-120b`, free qua NVIDIA NIM) trên **cùng pipeline**, tái sinh cả 12 benchmark bằng mỗi backend.
+
+**Chất lượng kịch bản: metric đếm gây hiểu lầm.** Trên thống kê bề mặt, backend mã nguồn mở trông *phong phú hơn* (19,2 vs 16,2 kịch bản/bridge; 18,2 vs 9,5 vuln-class), nhưng các metric số lượng thưởng cho sự dài dòng, không phải độ trung thực exploit. Giao thức **LLM-as-judge mù** (mỗi bộ kịch bản đưa cho judge dưới tên "System A"/"System B", giấu backend, chấm realism/root-cause/độ sâu/độ rộng) **đảo ngược** thứ tự: mô hình sở hữu thắng cả 3 bridge được chấm.
+
+| Bridge | `gpt-oss-120b` | `gemini-2.5-pro` |
+|---|---|---|
+| *Điểm chất lượng kịch bản (blind judge)* | | |
+| Nomad | 3,5 | **8,0** |
+| FEGtoken | 4 | **7** |
+| Multichain | 5 | **7** |
+| *End-to-end (240 run real-bytecode)* | | |
+| Detection rate | 12/12 | 12/12 |
+| Mean TTE | 1,72 s | 1,66 s |
+| Instance-level FPR | 69,8% | 66,3% |
+| Bridge execute bytecode | 11/12 | 11/12 |
+
+Lý do judge nhất quán: mô hình sở hữu **bám sát hàm thật** của contract và tái dựng đúng root cause, còn mã nguồn mở **độn** số kịch bản lớn hơn bằng hàm bịa, giả định "đã compromise sẵn", và boilerplate gần-trùng-lặp.
+
+**Ngang bằng execution + một caveat harness.** Dù chênh về chất lượng, hai backend **khó phân biệt** trên metric end-to-end: cùng 12/12 detection, TTE tương đương (1,66 vs 1,72 s), FPR instance-level tương đương (66,3% vs 69,8%). Đạt được ngang bằng này cần một fix harness: mô hình sở hữu đặt tên node/edge của ATG tự do hơn, và với 2 bridge (FEGtoken, PolyNetwork) topology node không bind được contract deploy → fuzzer rơi về "sim" không execute. **Normalize topology node/edge của 2 ATG đó về tên contract canonical** — vẫn giữ invariant & kịch bản do model sinh — khôi phục execution real-bytecode (vd FEGtoken: FPR 10,1%, instance TP thật). Một benchmark (GemPad) execute 0 bytecode ở **cả hai** backend — giới hạn harness độc lập model. → Framework **backend-agnostic ở mức detection**; model mạnh hơn mua **độ trung thực kịch bản**, không phải detection thô.
+
+**RQ2 ablation và RQ3 cũng TÁI HIỆN trên backend sở hữu**, xác nhận các finding cấu trúc không phải artifact của một model cụ thể: detection bão hòa 12/12 cho mọi biến thể ablated; bỏ Module 1 hoặc 2 làm sụp coverage liên chuỗi xuống ≤3% với 0 basic block execute (hollow detection); bỏ đồng bộ giữ nguyên detection lẫn coverage (null trên detection); và trong các tham số RQ3 chỉ ngân sách thời gian **T** tác động — detection tăng từ 3/12 ở T=0,5s lên 12/12 ở T=5s, còn k và β phẳng.
+
+**Chi phí.** Lợi ích chất lượng không miễn phí: `gemini-2.5-pro` là mô hình reasoning, chậm ~2,7× mỗi bridge, tính reasoning token. Chúng tôi **báo cáo kết quả chính trên nó** vì độ trung thực kịch bản là trọng tâm đóng góp, đồng thời lưu ý backend mã nguồn mở là lựa chọn **hoàn toàn free, tự host, tái lập** — khớp detection y hệt — phù hợp cho triển khai nhạy chi phí hoặc air-gapped. Blind judge phủ 3 bridge, dùng judge model (không phải người) — nghiên cứu người đầy đủ để dành tương lai.
+
+### 6.3. Mối đe dọa với Tính hợp lệ (Threats to Validity)
+
+- **Tính hợp lệ nội bộ:** Lỗi tiềm ẩn trong tái dựng benchmark, giảm thiểu bằng xác minh mỗi tái dựng với hash giao dịch khai thác gốc. Module 3 chạy bytecode thật trên trạng thái fork nhưng được *dẫn hướng* bởi kịch bản ATG, nên một tái dựng đơn giản hóa quá mức có thể làm phồng tỷ lệ phát hiện. Giảm thiểu bằng tái dựng từ root cause đã ghi nhận, thực thi trên trạng thái fork tại block trước-tấn-công, và báo cáo tiêu chí khớp-predicate chặt cho baseline.
+
+- **Phân tích false-positive (2 mức, tiêu chí cơ học, tái lập được):** Một *instance* vi phạm là **TP** ⟺ trace có ít nhất một bước on-chain thành công (`:ok`) VÀ imbalance liên chuỗi đáng kể ($|\text{dest}-\text{source}| \ge 10^{15}$ wei); ngược lại là **FP** (invariant fire nhưng round đó không execute thành công, hoặc imbalance dưới ngưỡng/làm tròn). Ở **mức bug**, FPR ≈ 0: cả 12 phát hiện đều là exploit thật, mỗi bridge sinh hàng trăm instance TP (FEGtoken 1.605, Orbit 1.554, Ronin 1.122...). Ở **mức instance**, qua toàn bộ **22.906 instance** trong 240 run, FPR chặt = **66,3%** (trải 10,1% FEGtoken → 100% pGALA): BridgeSentry **over-report** mỗi run, phát ra nhiều invariant-trip yếu lẫn với các trip mạnh. Đây là **limitation thật** của tập invariant hiện tại nhưng **không ảnh hưởng detection**: một bộ lọc triage đơn giản chỉ giữ instance executed-and-material loại bỏ ~66% khối lượng báo cáo mà vẫn giữ ≥1 TP cho cả 12 bridge. Chúng tôi báo cáo FPR instance-level chặt làm số bảo thủ, và đề xuất một lớp ranking (đẩy instance executed-and-material lên đầu) làm cách khắc phục tự nhiên; audit thủ công từng instance đối chiếu root cause để dành cho tương lai.
 
 - **Tính hợp lệ thống kê:** Chúng tôi chạy 20 lần lặp độc lập mỗi benchmark cho các công cụ động ngẫu nhiên. Với BridgeSentry, kết quả phát hiện là **tất định** qua 240 lần chạy (12/12 mỗi lần), nên phương sai run-to-run trên metric phát hiện bằng 0 và kiểm định ý nghĩa giữa các công cụ trên "detected" không nhiều thông tin; do đó chúng tôi đóng khung so sánh qua khoảng trống năng lực định tính (độ phủ liên chuỗi out-of-the-box) và tiêu chí khớp-predicate, thay vì kiểm định giả thuyết về tỷ lệ phát hiện. *(TODO: nếu sweep đủ ItyFuzz/GPTScan hoặc sweep ablation tạo ra phân phối không suy biến, bổ sung kiểm định phi tham số Mann-Whitney U / Vargha-Delaney Â₁₂ ở đó.)*
 
 - **Tính hợp lệ bên ngoài:** Benchmark bao phủ 12 cuộc tấn công ghi nhận, tất cả trên chuỗi tương thích EVM. Hiệu suất trên lỗ hổng chưa ghi nhận / zero-day, trên chuỗi không-EVM (ví dụ phía nguồn Solana của Wormhole, vốn coi là ngoài phạm vi), và trên kiến trúc bridge không có trong cơ sở tri thức có thể khác.
 
-- **Tính hợp lệ cấu trúc:** Metric XCC được tính dựa trên ATG do chính BridgeSentry sinh. Để giảm vòng tròn, bản cuối báo cáo XCC_S độc lập (đồ thị gọi hàm Slither) bên cạnh XCC_ATG nội bộ; như nêu ở Mục 5, XCC_ATG hiện 66,7% còn bị hạ thêm bởi hạn chế quy-gán-cung đang được sửa.
+- **Tính hợp lệ cấu trúc:** Metric XCC tính dựa trên ATG do chính BridgeSentry sinh, và mỗi ATG chỉ có 2–8 cung liên chuỗi nên 100% XCC_ATG là ngưỡng dễ chạm. Để giảm vòng tròn, chúng tôi báo cáo thêm XCC_S độc lập (đồ thị gọi hàm Slither, trung bình 58,4%) có mẫu số không phụ thuộc ATG của ta; tuyên bố định tính rằng baseline đơn chuỗi phủ 0% cung qua-relay cũng không phụ thuộc cách dựng ATG.
 
-### 6.3. Hướng Phát triển Tương lai
+### 6.4. Hướng Phát triển Tương lai
 
 - Mở rộng BridgeSentry cho chuỗi không phải EVM (Cosmos IBC, Solana).
 - Tích hợp xác minh hình thức cho bất biến đã tổng hợp (bounded model checking, framework EPG).
-- So sánh hệ thống các backend LLM — mô hình cỡ GPT-4o sở hữu so với mô hình open-weight tự host đang dùng và các mô hình chuyên code (DeepSeek-Coder-V2, Llama-3) — để đặc trưng hóa đánh đổi giữa chất lượng mô hình hóa, chi phí và khả năng tái lập.
+- Mục 6.2 đã so sánh backend open-weight tự host với một mô hình sở hữu (`gemini-2.5-pro`); mở rộng sang mô hình cỡ GPT-4o, các mô hình chuyên code (DeepSeek-Coder-V2, Llama-3), và nghiên cứu chất lượng có người đánh giá đầy đủ sẽ đặc trưng hóa thêm đánh đổi chất lượng–chi phí–tái lập.
 - Áp dụng mô hình embedding đặc thù miền cho module RAG (ví dụ: CodeBERT fine-tune trên Solidity).
 - Vòng phản hồi từ lỗ hổng phát hiện được quay lại cơ sở tri thức cho học liên tục.
 - Mô phỏng tính không tất định sản xuất block thực tế và sắp xếp lại do MEV trong harness dual-EVM.
@@ -548,7 +578,7 @@ Bài báo này trình bày BridgeSentry, một framework phát hiện lỗ hổn
 
 Bằng chứng ủng hộ một tuyên bố **cố ý hẹp**: thành phần tạo điều kiện là harness đa chuỗi đồng bộ và các bất biến dẫn xuất từ LLM, chứ không phải một heuristic dẫn hướng fuzz cụ thể. Chúng tôi chứng minh trực tiếp điều này — khi các baseline snapshot và directed-graybox được tái hiện *bên trong* cùng harness đa chuỗi, chúng cũng đạt phát hiện đầy đủ, và các công cụ chỉ tách biệt theo tiêu chí khớp-predicate chặt hơn (SmartShot 12/12, XScope 10/12, VulSEye 9/12, SmartAxe 4/12), với khoảng trống của bộ phân tích tĩnh tập trung ở các ca key-compromise runtime mà phân tích mức nguồn không giải được. Vì vậy chúng tôi **không tuyên bố ưu thế tỷ lệ phát hiện** so với baseline được tái-trang-bị mô hình hóa liên chuỗi; chúng tôi tuyên bố rằng **kết hợp mô hình hóa giao thức bằng LLM với harness đa chuỗi đồng bộ là điều khiến việc phát hiện liên chuỗi per-bridge trở nên khả thi** — một năng lực vắng mặt ở mọi công cụ ở dạng công bố của nó.
 
-Phát hiện chạy bằng fuzzing bytecode thật trên dual-EVM với trạng thái mainnet fork, đạt vi phạm trong trung bình 1,72 s (trung vị per-bridge từ 0,5 ms đến 4,9 s). Một ablation xác nhận vai trò của các module qua metric coverage — bỏ trích xuất ngữ nghĩa hoặc sinh kịch bản RAG làm cross-chain coverage sụp từ 100% xuống 2,6% dù tỷ lệ phát hiện vẫn bão hòa — và nghiên cứu độ nhạy tham số cho thấy phát hiện robust với độ sâu RAG $k$ và trọng số waypoint $\beta$, chỉ có ngân sách thời gian tác động rõ (đạt 12/12 bridge trong 2 s). Đánh giá hiện tại giới hạn ở chuỗi tương thích EVM và benchmark 12 vụ khai thác, và ablation đồng bộ ($^{-Sync}$) còn phải chạy; mở rộng sang kiến trúc chuỗi không đồng nhất và tích hợp xác minh bất biến hình thức là các bước tiếp theo ưu tiên.
+Phát hiện chạy bằng fuzzing bytecode thật trên dual-EVM với trạng thái mainnet fork, đạt vi phạm trong trung bình 1,66 s (trung vị per-bridge từ dưới mili-giây đến 2,8 s). Một ablation xác nhận vai trò của các module qua metric coverage — bỏ trích xuất ngữ nghĩa hoặc sinh kịch bản RAG làm cross-chain coverage sụp từ 96% xuống ≤3% dù tỷ lệ phát hiện vẫn bão hòa, trong khi bỏ đồng bộ snapshot giữ nguyên coverage và tập invariant bị vi phạm (tác động của nó ở tính nhất quán liên chuỗi — vấn đề false-positive mà benchmark này không tách bạch được) — và nghiên cứu độ nhạy tham số cho thấy phát hiện robust với độ sâu RAG $k$ và trọng số waypoint $\beta$, chỉ có ngân sách thời gian tác động rõ (đạt 12/12 bridge trong 5 s). Đánh giá hiện tại giới hạn ở chuỗi tương thích EVM và benchmark 12 vụ khai thác; mở rộng sang kiến trúc chuỗi không đồng nhất, tích hợp xác minh bất biến hình thức, và một nghiên cứu false-positive riêng để định lượng đóng góp của đồng bộ là các bước tiếp theo ưu tiên.
 
 ---
 

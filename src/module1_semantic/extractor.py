@@ -263,13 +263,6 @@ class SemanticExtractor:
         if not content:
             return None
 
-        try:
-            data = json.loads(content)
-        except json.JSONDecodeError:
-            stripped = content.strip().lstrip("```json").lstrip("```").rstrip("```")
-            try:
-                data = json.loads(stripped)
-            except json.JSONDecodeError:
-                return None
-
+        from src.common.llm_client import extract_json
+        data = extract_json(content)
         return data if isinstance(data, dict) else None

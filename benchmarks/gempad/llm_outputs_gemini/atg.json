@@ -1,0 +1,302 @@
+{
+  "bridge_name": "gempad",
+  "version": "1.0",
+  "nodes": [
+    {
+      "node_id": "GemPadLocker",
+      "node_type": "contract",
+      "chain": "source",
+      "address": "this",
+      "functions": []
+    },
+    {
+      "node_id": "MockToken",
+      "node_type": "contract",
+      "chain": "source",
+      "address": "token",
+      "functions": []
+    },
+    {
+      "node_id": "User",
+      "node_type": "actor",
+      "chain": "offchain",
+      "address": "msg.sender",
+      "functions": []
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "e1",
+      "src": "User",
+      "dst": "GemPadLocker",
+      "label": "lock",
+      "token": "MockToken",
+      "conditions": [
+        "require(unlockTime > block.timestamp, \"GemPad: unlockTime in past\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "timelock",
+          "params": {
+            "expression": "require(unlockTime > block.timestamp, \"GemPad: unlockTime in past\")"
+          }
+        }
+      ],
+      "function_signature": "lock(address,uint256,uint256)"
+    },
+    {
+      "edge_id": "e2",
+      "src": "GemPadLocker",
+      "dst": "User",
+      "label": "withdraw",
+      "token": "MockToken",
+      "conditions": [
+        "require(msg.sender == l.owner, \"GemPad: not owner\")",
+        "require(block.timestamp >= l.unlockTime, \"GemPad: still locked\")",
+        "require(!l.withdrawn, \"GemPad: already withdrawn\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(msg.sender == l.owner, \"GemPad: not owner\")"
+          }
+        },
+        {
+          "type": "timelock",
+          "params": {
+            "expression": "require(block.timestamp >= l.unlockTime, \"GemPad: still locked\")"
+          }
+        },
+        {
+          "type": "generic",
+          "params": {
+            "expression": "require(!l.withdrawn, \"GemPad: already withdrawn\")"
+          }
+        }
+      ],
+      "function_signature": "withdraw(uint256)"
+    },
+    {
+      "edge_id": "e3",
+      "src": "MockToken",
+      "dst": "User",
+      "label": "mint",
+      "token": "MockToken",
+      "conditions": [],
+      "condition_objects": [],
+      "function_signature": "mint(address,uint256)"
+    },
+    {
+      "edge_id": "e4",
+      "src": "User",
+      "dst": "User",
+      "label": "transfer",
+      "token": "MockToken",
+      "conditions": [
+        "require(balanceOf[msg.sender] >= amount, \"MockToken: balance\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(balanceOf[msg.sender] >= amount, \"MockToken: balance\")"
+          }
+        }
+      ],
+      "function_signature": "transfer(address,uint256)"
+    },
+    {
+      "edge_id": "e5",
+      "src": "User",
+      "dst": "User",
+      "label": "transfer",
+      "token": "MockToken",
+      "conditions": [
+        "require(a >= amount, \"MockToken: allowance\")",
+        "require(balanceOf[from] >= amount, \"MockToken: balance\")"
+      ],
+      "condition_objects": [
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(a >= amount, \"MockToken: allowance\")"
+          }
+        },
+        {
+          "type": "balance",
+          "params": {
+            "expression": "require(balanceOf[from] >= amount, \"MockToken: balance\")"
+          }
+        }
+      ],
+      "function_signature": "transferFrom(address,address,uint256)"
+    }
+  ],
+  "invariants": [
+    {
+      "invariant_id": "total_locked_equals_balance",
+      "category": "asset_conservation",
+      "description": "The contract's total token balance must equal the sum of all active (non-withdrawn) lock amounts.",
+      "predicate": "token.balanceOf(GemPadLocker) == sum(lock.amount for lock in locks if not lock.withdrawn)",
+      "solidity_assertion": "assert(token.balanceOf(address(this)) == totalLockedAmount);",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "withdraw_amount_matches_lock",
+      "category": "asset_conservation",
+      "description": "The amount of tokens transferred during a withdrawal must exactly match the amount specified in the corresponding lock record.",
+      "predicate": "withdrawal_amount == locks[lockId].amount",
+      "solidity_assertion": "assert(transfer_amount == locks[lockId].amount);",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "lock_preserves_total_supply",
+      "category": "asset_conservation",
+      "description": "The lock function only transfers tokens from a user to the contract and must not alter the token's total supply.",
+      "predicate": "totalSupply_before_lock == totalSupply_after_lock",
+      "solidity_assertion": "uint256 supplyBefore = token.totalSupply(); lock(owner, amount, unlockTime); assert(token.totalSupply() == supplyBefore);",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "zero_amount_lock_rejected",
+      "category": "asset_conservation",
+      "description": "A user cannot lock zero tokens, as this would create a lock record with no value, wasting resources.",
+      "predicate": "lock_amount > 0",
+      "solidity_assertion": "require(amount > 0, \"GemPad: amount must be > 0\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "withdraw_by_owner_only",
+      "category": "authorization",
+      "description": "Only the designated owner of a lock can successfully call the withdraw function for that specific lock.",
+      "predicate": "msg.sender == locks[lockId].owner",
+      "solidity_assertion": "require(msg.sender == l.owner, \"GemPad: not owner\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "lock_owner_is_sender_or_specified",
+      "category": "authorization",
+      "description": "The owner of a newly created lock is the address specified in the lock transaction.",
+      "predicate": "new_lock.owner == specified_owner",
+      "solidity_assertion": "assert(locks[newLockId].owner == owner_arg);",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "lock_owner_cannot_be_zero_address",
+      "category": "authorization",
+      "description": "A lock cannot be created with the zero address as its owner.",
+      "predicate": "lock.owner != address(0)",
+      "solidity_assertion": "require(owner != address(0), \"GemPad: invalid owner\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "lock_owner_immutable",
+      "category": "authorization",
+      "description": "The owner of a lock cannot be changed after the lock has been created.",
+      "predicate": "forall Lock l, Function f: f(l) => l.owner == l'.owner",
+      "solidity_assertion": "address ownerBefore = l.owner; any_function_call(); assert(l.owner == ownerBefore);",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "withdraw_once_per_lock",
+      "category": "uniqueness",
+      "description": "A specific lock can only be successfully withdrawn once. Subsequent attempts must fail.",
+      "predicate": "locks[lockId].withdrawn == true => cannot_withdraw(lockId)",
+      "solidity_assertion": "require(!l.withdrawn, \"GemPad: already withdrawn\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "withdrawn_flag_set_on_withdraw",
+      "category": "uniqueness",
+      "description": "The 'withdrawn' flag for a lock must be set to true within the same transaction that a withdrawal occurs, preventing re-entrancy attacks.",
+      "predicate": "on_withdraw(lockId) => locks[lockId].withdrawn_after == true",
+      "solidity_assertion": "bool wasWithdrawn = l.withdrawn; withdraw(lockId); assert(l.withdrawn == true && wasWithdrawn == false);",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "new_lock_is_not_withdrawn",
+      "category": "uniqueness",
+      "description": "A newly created lock must always start in a non-withdrawn state.",
+      "predicate": "on_lock(new_lock) => new_lock.withdrawn == false",
+      "solidity_assertion": "uint256 newLockId = lock(...); assert(locks[newLockId].withdrawn == false);",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "lock_id_is_unique",
+      "category": "uniqueness",
+      "description": "Each new lock operation must result in a new, unique lock identifier, preventing collisions.",
+      "predicate": "lock(params1).id != lock(params2).id",
+      "solidity_assertion": "uint256 numLocksBefore = numLocks; lock(...); assert(numLocks == numLocksBefore + 1);",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "lock_unlock_time_in_future",
+      "category": "timeliness",
+      "description": "When creating a lock, the specified unlock time must be in the future relative to the current block time.",
+      "predicate": "lock.unlockTime > block.timestamp",
+      "solidity_assertion": "require(unlockTime > block.timestamp, \"GemPad: unlockTime in past\");",
+      "related_edges": [
+        "e1"
+      ]
+    },
+    {
+      "invariant_id": "cannot_withdraw_before_unlock_time",
+      "category": "timeliness",
+      "description": "An attempt to withdraw from a lock before its unlock time has been reached must fail.",
+      "predicate": "block.timestamp < lock.unlockTime => cannot_withdraw(lock)",
+      "solidity_assertion": "require(block.timestamp >= l.unlockTime, \"GemPad: still locked\");",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "can_withdraw_after_unlock_time",
+      "category": "timeliness",
+      "description": "A withdrawal attempt by the owner after the unlock time (and if not already withdrawn) must be permitted.",
+      "predicate": "(block.timestamp >= l.unlockTime) && !l.withdrawn && msg.sender == l.owner => can_withdraw(l)",
+      "solidity_assertion": "if (block.timestamp >= l.unlockTime && !l.withdrawn && msg.sender == l.owner) { /* withdraw must not revert */ }",
+      "related_edges": [
+        "e2"
+      ]
+    },
+    {
+      "invariant_id": "unlock_time_immutable",
+      "category": "timeliness",
+      "description": "The unlock time of a lock cannot be changed after it has been created.",
+      "predicate": "forall Lock l, Function f: f(l) => l.unlockTime == l'.unlockTime",
+      "solidity_assertion": "uint256 timeBefore = l.unlockTime; any_function_call(); assert(l.unlockTime == timeBefore);",
+      "related_edges": [
+        "e1",
+        "e2"
+      ]
+    }
+  ]
+}
