@@ -13,6 +13,30 @@ Run the builder before a control campaign:
 python -m scripts.build_patch_negative_suite --repo .
 ```
 
+Validate the paired commands without RPC access:
+
+```bash
+python scripts/run_patched_controls.py \
+  --dry-run --campaign-id nomad-preflight --benchmarks nomad
+```
+
+Run vulnerable and patched bundles with the same seed and configuration:
+
+```bash
+export SOURCE_RPC_URL="..."
+export DEST_RPC_URL="..."
+python scripts/run_patched_controls.py \
+  --campaign-id nomad-paired-001 \
+  --benchmarks nomad \
+  --budget 60 --runs 1 --seed 42
+```
+
+The campaign manifest redacts RPC values and hashes the ATG, scenarios,
+metadata, patch ledger, and result artifacts. A paired campaign is not yet a
+same-trace replay: it remains non-reportable until the vulnerable trigger is
+replayed against the patched contract and a valid patched normal flow is
+retained as evidence.
+
 For every fuzzer result, copy `validity_evidence.template.json`, cite the raw
 trace and patched replay evidence, then classify it:
 
