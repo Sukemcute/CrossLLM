@@ -1183,11 +1183,32 @@ pub fn load_contract_plan(atg_path: &str, atg: &AtgGraph) -> ContractPlan {
     if metadata_path.is_file() {
         if let Ok(text) = std::fs::read_to_string(&metadata_path) {
             if let Ok(meta) = serde_json::from_str::<MetadataFile>(&text) {
-                for (key, c) in meta.contracts {
+                // contract-key -> address (e.g. "feg_swap_eth" -> 0x...)
+                let mut key_to_addr: HashMap<String, String> = HashMap::new();
+                for (key, c) in &meta.contracts {
                     if c.address.trim().is_empty() {
                         continue;
                     }
-                    insert_aliases(&mut plan.node_to_address, &key, &c.address);
+                    key_to_addr.insert(key.clone(), c.address.clone());
+                    insert_aliases(&mut plan.node_to_address, key, &c.address);
+                }
+                // Chain `address_aliases` (ATG node-name -> contract-key) with
+                // the contract addresses so an LLM ATG node like "FEGSwap"
+                // resolves to a deployed address. Without this, backends whose
+                // node names differ from the metadata contract keys (e.g.
+                // Gemini) fail to resolve and the fuzzer falls back to narrative
+                // "sim" mode with 0 executed basic blocks.
+                if let Ok(raw) = serde_json::from_str::<serde_json::Value>(&text) {
+                    if let Some(aliases) = raw.get("address_aliases").and_then(|v| v.as_object()) {
+                        for (node_name, target) in aliases {
+                            let Some(key) = target.as_str() else { continue };
+                            if let Some(addr) = key_to_addr.get(key) {
+                                plan.node_to_address
+                                    .entry(node_name.clone())
+                                    .or_insert_with(|| addr.clone());
+                            }
+                        }
+                    }
                 }
             }
         }
