@@ -65,6 +65,43 @@ def test_second_build_reuses_cache(tmp_embedding_cache: Path):
     np.testing.assert_array_equal(embedder2._matrix, first_matrix)
 
 
+def test_cached_hash_backend_stays_dimensionally_consistent(
+    tmp_embedding_cache: Path,
+) -> None:
+    embedder = ExploitEmbedder()
+    embedder._sentence_transformers_unavailable = True
+    embedder.build_index([_exploit(1), _exploit(2)])
+
+    cached = ExploitEmbedder()
+    cached.build_index([_exploit(1), _exploit(2)])
+    results = cached.search("verification bypass", top_k=1)
+
+    assert cached._embedding_backend == "hash"
+    assert cached._matrix is not None
+    assert cached._matrix.shape[1] == 256
+    assert len(results) == 1
+
+
+def test_model_failure_after_index_build_rebuilds_hash_index() -> None:
+    class FailingModel:
+        def encode(self, texts: list[str], normalize_embeddings: bool) -> np.ndarray:
+            raise RuntimeError("model unavailable")
+
+    embedder = ExploitEmbedder()
+    embedder.exploits = [_exploit(1), _exploit(2)]
+    embedder.exploit_texts = ["first exploit", "second exploit"]
+    embedder._embedding_backend = "sentence_transformer"
+    embedder._model = FailingModel()
+    embedder._set_index(np.ones((2, 384), dtype=np.float32))
+
+    results = embedder.search("verification bypass", top_k=1)
+
+    assert embedder._embedding_backend == "hash"
+    assert embedder._matrix is not None
+    assert embedder._matrix.shape == (2, 256)
+    assert len(results) == 1
+
+
 def test_different_texts_invalidate_cache(tmp_embedding_cache: Path):
     embedder = ExploitEmbedder()
     with patch.object(ExploitEmbedder, "_encode_texts", side_effect=_fake_encode):

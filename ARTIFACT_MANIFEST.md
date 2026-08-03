@@ -46,6 +46,11 @@ This manifest records the current artifact state for the anonymous manuscript. I
   - `tools/score_atg_quality.py`
   - `tools/score_scenario_quality.py`
   - `tools/run_gemini_pipeline.sh`
+- RAG holdout controls:
+  - `src/module2_rag/knowledge_base.py`: `ExploitKnowledgeBase.filter()`
+  - `src/module2_rag/scenario_gen.py`: generator-level holdout configuration and retrieval metadata.
+  - `src/orchestrator.py`: `--rag-exclude-exploit-id`, `--rag-exclude-bridge`, `--rag-exclude-vulnerability-class`, and `--rag-max-incident-date`.
+  - `hypotheses.json`: optional `rag_metadata` plus per-scenario `retrieved_exploits`.
 
 ## Model And Provider Labels
 
@@ -59,7 +64,9 @@ This manifest records the current artifact state for the anonymous manuscript. I
 - Reported knowledge base size: 48 records.
 - Reported composition: 31 curated incident records, 12 XScope records, 5 SmartAxe records.
 - Current paper claim: full-KB known-incident reconstruction.
-- Current paper does not claim incident, family, or temporal holdout-clean performance.
+- RAG retrieval can now be run with incident, bridge/family, vulnerability-class, or temporal exclusions.
+- Module 1--2 smoke validation on 2026-07-29: 12 leave-one-incident-out runs completed with `--skip-fuzzer`, each indexing 47/48 records and recording no leaked excluded primary exploit ID in `retrieved_exploits`.
+- Current paper does not claim holdout-clean fuzzing performance.
 
 ## Benchmark Replay Labels
 
@@ -87,11 +94,12 @@ This manifest records the current artifact state for the anonymous manuscript. I
 - Include benchmark metadata for fork blocks, chain IDs, contract addresses, and reference incident transaction hashes where available.
 - Include random seeds or deterministic run identifiers for all reported sweeps.
 - Record exact model/provider/date for regenerated results.
+- If holdout results are added to the paper, run full Module 3 fuzzing campaigns under the recorded holdout split and store raw outputs separately from the full-KB reconstruction runs.
 
 ## Not Claimed In Current Artifact
 
 - No patched-version blocked traces are included.
 - No benign-contract negative set is included.
-- No incident/family/temporal RAG holdout result is included.
+- No incident/family/temporal holdout-clean fuzzing result is included.
 - No persistent DOI or archival identifier is claimed yet.
 - No full Solana/SVM replay for Wormhole is claimed.

@@ -41,6 +41,32 @@ def test_knowledge_base_load_and_filter():
     assert len(kb.get_by_vuln_class("fake_deposit")) >= 1
 
 
+def test_knowledge_base_holdout_filter_excludes_requested_records():
+    kb = ExploitKnowledgeBase(data_dir="src/module2_rag/data")
+    kb.load()
+    filtered = kb.filter(
+        exclude_exploit_id="nomad_20220801",
+        exclude_bridge="Wormhole",
+        exclude_vulnerability_class="key_compromise",
+        max_incident_date="2023-12-31",
+    )
+
+    assert filtered
+    assert all(e.get("exploit_id") != "nomad_20220801" for e in filtered)
+    assert all(str(e.get("bridge", "")).lower() != "wormhole" for e in filtered)
+    assert all(e.get("vulnerability_class") != "key_compromise" for e in filtered)
+    assert all(e.get("date", "0000-00-00") <= "2023-12-31" for e in filtered if e.get("date"))
+
+
+def test_knowledge_base_bridge_holdout_matches_family_substrings():
+    kb = ExploitKnowledgeBase(data_dir="src/module2_rag/data")
+    kb.load()
+    filtered = kb.filter(exclude_bridge="multichain")
+
+    assert filtered
+    assert all("multichain" not in str(e.get("bridge", "")).lower() for e in filtered)
+
+
 def test_embedder_search_returns_results():
     kb = ExploitKnowledgeBase(data_dir="src/module2_rag/data")
     kb.load()
@@ -68,6 +94,31 @@ def test_scenario_generator_fallback_shape():
     assert scenario["target_invariant"] == "inv_asset_conservation"
     assert len(scenario["actions"]) >= 1
     assert isinstance(scenario.get("waypoints"), list)
+
+
+def test_scenario_generator_records_holdout_metadata_and_retrieval_ids():
+    invariants = [
+        {
+            "invariant_id": "inv_asset_conservation",
+            "category": "asset_conservation",
+            "description": "nomad zero root verification bypass mint",
+            "predicate": "sum(locked)==sum(minted)",
+            "solidity_assertion": "assert(true);",
+            "related_edges": ["e1"],
+        }
+    ]
+    gen = AttackScenarioGenerator(
+        top_k=5,
+        exclude_exploit_id="nomad_20220801",
+        exclude_bridge="Wormhole",
+    )
+    scenarios = gen.generate(_base_atg(), invariants)
+    metadata = gen.retrieval_metadata()
+
+    assert metadata["holdout_active"] is True
+    assert metadata["kb_records_indexed"] < metadata["kb_records_total"]
+    assert "nomad_20220801" not in scenarios[0]["retrieved_exploits"]
+    assert "nomad_20220801" in metadata["holdout_config"]["exclude_exploit_id"]
 
 
 def test_fallback_templates_differ_by_vuln_class():

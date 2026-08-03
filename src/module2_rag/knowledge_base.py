@@ -61,6 +61,43 @@ class ExploitKnowledgeBase:
         """Filter exploits by attack stage."""
         return [e for e in self.exploits if e.get("attack_stage") == stage]
 
+    def filter(
+        self,
+        *,
+        exclude_exploit_id: str | list[str] | None = None,
+        exclude_bridge: str | list[str] | None = None,
+        exclude_vulnerability_class: str | list[str] | None = None,
+        max_incident_date: str | None = None,
+    ) -> list[dict]:
+        """Return exploit records after applying RAG holdout exclusions.
+
+        Dates are expected in ISO ``YYYY-MM-DD`` form. Records without a date
+        are retained for temporal holdouts because they cannot be ordered
+        without extra curation.
+        """
+        excluded_ids = _normalize_filter_values(exclude_exploit_id)
+        excluded_bridges = _normalize_filter_values(exclude_bridge)
+        excluded_classes = _normalize_filter_values(exclude_vulnerability_class)
+
+        filtered: list[dict] = []
+        for exploit in self.exploits:
+            exploit_id = _norm(exploit.get("exploit_id") or exploit.get("id"))
+            bridge = _norm(exploit.get("bridge"))
+            vuln_class = _norm(exploit.get("vulnerability_class"))
+            incident_date = str(exploit.get("date") or exploit.get("incident_date_utc") or "")
+
+            if exploit_id in excluded_ids:
+                continue
+            if _matches_any(bridge, excluded_bridges):
+                continue
+            if vuln_class in excluded_classes:
+                continue
+            if max_incident_date and incident_date and incident_date > max_incident_date:
+                continue
+            filtered.append(exploit)
+
+        return filtered
+
     def to_text(self, exploit: dict) -> str:
         """Convert exploit record to text for embedding."""
         fields: list[tuple[str, Any]] = [
@@ -92,3 +129,23 @@ class ExploitKnowledgeBase:
         if trace_text:
             body += f"\nattack_trace: {trace_text}"
         return body.strip()
+
+
+def _normalize_filter_values(value: str | list[str] | None) -> set[str]:
+    if value is None:
+        return set()
+    if isinstance(value, str):
+        values = [v.strip() for v in value.split(",")]
+    else:
+        values = [str(v).strip() for v in value]
+    return {_norm(v) for v in values if v}
+
+
+def _norm(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def _matches_any(value: str, candidates: set[str]) -> bool:
+    if not value:
+        return False
+    return any(value == c or c in value or value in c for c in candidates)

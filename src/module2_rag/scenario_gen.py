@@ -38,13 +38,31 @@ class AttackScenarioGenerator:
         "state_consistency": "state_desync",
     }
 
-    def __init__(self, model: str = "gpt-4o-mini", top_k: int = 5, temperature: float = 0.3):
+    def __init__(
+        self,
+        model: str = "gpt-4o-mini",
+        top_k: int = 5,
+        temperature: float = 0.3,
+        *,
+        exclude_exploit_id: str | list[str] | None = None,
+        exclude_bridge: str | list[str] | None = None,
+        exclude_vulnerability_class: str | list[str] | None = None,
+        max_incident_date: str | None = None,
+    ):
         self.model = model  # Kept for backward-compat; shared client may override.
         self.top_k = top_k
         self.temperature = temperature
+        self.holdout_config = {
+            "exclude_exploit_id": _as_list(exclude_exploit_id),
+            "exclude_bridge": _as_list(exclude_bridge),
+            "exclude_vulnerability_class": _as_list(exclude_vulnerability_class),
+            "max_incident_date": max_incident_date,
+        }
         self.kb = ExploitKnowledgeBase()
         self.embedder = ExploitEmbedder()
         self._kb_ready = False
+        self._kb_total_records = 0
+        self._kb_indexed_records = 0
 
     # -------------------------------------------------------------- public API
 
@@ -73,6 +91,19 @@ class AttackScenarioGenerator:
             scenarios.append(scenario)
 
         return scenarios
+
+    def retrieval_metadata(self) -> dict[str, Any]:
+        """Return audit metadata for the current RAG index."""
+        active_holdout = any(
+            bool(value) for value in self.holdout_config.values()
+        )
+        return {
+            "top_k": self.top_k,
+            "holdout_active": active_holdout,
+            "holdout_config": self.holdout_config,
+            "kb_records_total": self._kb_total_records,
+            "kb_records_indexed": self._kb_indexed_records,
+        }
 
     # ---------------------------------------------------------- LLM generation
 
@@ -357,8 +388,16 @@ class AttackScenarioGenerator:
         if self._kb_ready:
             return
         self.kb.load()
-        if self.kb.exploits:
-            self.embedder.build_index(self.kb.exploits)
+        self._kb_total_records = len(self.kb.exploits)
+        filtered_exploits = self.kb.filter(
+            exclude_exploit_id=self.holdout_config["exclude_exploit_id"],
+            exclude_bridge=self.holdout_config["exclude_bridge"],
+            exclude_vulnerability_class=self.holdout_config["exclude_vulnerability_class"],
+            max_incident_date=self.holdout_config["max_incident_date"],
+        )
+        self._kb_indexed_records = len(filtered_exploits)
+        if filtered_exploits:
+            self.embedder.build_index(filtered_exploits)
             self._kb_ready = True
 
     def _scenario_usable(self, scenario: dict[str, Any] | None) -> bool:
@@ -382,3 +421,11 @@ class AttackScenarioGenerator:
             invariant.get("predicate", ""),
         ]
         return " ".join(p for p in parts if p).strip()
+
+
+def _as_list(value: str | list[str] | None) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [v.strip() for v in value.split(",") if v.strip()]
+    return [str(v).strip() for v in value if str(v).strip()]

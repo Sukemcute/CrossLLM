@@ -45,6 +45,30 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--time-budget", type=int, default=600, help="Fuzzing time budget in seconds")
     parser.add_argument("--runs", type=int, default=5, help="Number of independent runs")
     parser.add_argument("--rag-k", type=int, default=5, help="Number of retrieved exploits for RAG")
+    parser.add_argument(
+        "--rag-exclude-exploit-id",
+        action="append",
+        default=[],
+        help="Exclude exploit ID(s) from RAG retrieval; repeat or pass comma-separated IDs",
+    )
+    parser.add_argument(
+        "--rag-exclude-bridge",
+        action="append",
+        default=[],
+        help="Exclude bridge name(s) from RAG retrieval; repeat or pass comma-separated names",
+    )
+    parser.add_argument(
+        "--rag-exclude-vulnerability-class",
+        action="append",
+        default=[],
+        help="Exclude vulnerability class(es) from RAG retrieval",
+    )
+    parser.add_argument(
+        "--rag-max-incident-date",
+        type=str,
+        default=None,
+        help="Keep only KB records with date <= this ISO date for temporal holdout",
+    )
     parser.add_argument("--beta", type=float, default=0.4, help="Waypoint reward weight")
     parser.add_argument("--output", type=str, required=True, help="Output directory for results")
     parser.add_argument("--skip-fuzzer", action="store_true", help="Run Module1+2 only, skip Rust fuzzer")
@@ -126,7 +150,13 @@ def run_pipeline(args: argparse.Namespace) -> None:
     extractor = SemanticExtractor()
     atg_builder = ATGBuilder()
     invariant_synth = InvariantSynthesizer()
-    scenario_gen = AttackScenarioGenerator(top_k=args.rag_k)
+    scenario_gen = AttackScenarioGenerator(
+        top_k=args.rag_k,
+        exclude_exploit_id=args.rag_exclude_exploit_id,
+        exclude_bridge=args.rag_exclude_bridge,
+        exclude_vulnerability_class=args.rag_exclude_vulnerability_class,
+        max_incident_date=args.rag_max_incident_date,
+    )
 
     with _progress_ctx(args.progress) as progress:
         # ---- Step 1: Module 1 — Semantic Extraction -----------------------
@@ -168,7 +198,12 @@ def run_pipeline(args: argparse.Namespace) -> None:
         scenarios = scenario_gen.generate(atg_json, invariants)
         progress.update(task_scenarios, completed=len(invariants) or 1)
 
-        hypotheses = {"bridge_name": benchmark_dir.name, "scenarios": scenarios}
+        rag_metadata = scenario_gen.retrieval_metadata()
+        hypotheses = {
+            "bridge_name": benchmark_dir.name,
+            "scenarios": scenarios,
+            "rag_metadata": rag_metadata,
+        }
         hypotheses_path = output_dir / "hypotheses.json"
         hypotheses_path.write_text(
             json.dumps(hypotheses, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -176,19 +211,31 @@ def run_pipeline(args: argparse.Namespace) -> None:
         _validate("hypotheses", hypotheses, strict=args.strict_schema)
 
         # ---- Step 3: Module 3 — Dual-Chain Fuzzing ------------------------
-        fuzzer_atg_path, fuzzer_hypotheses_path = _prepare_fuzzer_inputs(
-            benchmark_dir=benchmark_dir,
-            atg_path=atg_path,
-            hypotheses_path=hypotheses_path,
-        )
-        fuzzer_results = _run_fuzzer(
-            args=args,
-            benchmark_dir=benchmark_dir,
-            atg_path=fuzzer_atg_path,
-            hypotheses_path=fuzzer_hypotheses_path,
-            output_dir=output_dir,
-            progress=progress,
-        )
+        if args.skip_fuzzer:
+            fuzzer_atg_path = atg_path
+            fuzzer_hypotheses_path = hypotheses_path
+            fuzzer_results = _run_fuzzer(
+                args=args,
+                benchmark_dir=benchmark_dir,
+                atg_path=fuzzer_atg_path,
+                hypotheses_path=fuzzer_hypotheses_path,
+                output_dir=output_dir,
+                progress=progress,
+            )
+        else:
+            fuzzer_atg_path, fuzzer_hypotheses_path = _prepare_fuzzer_inputs(
+                benchmark_dir=benchmark_dir,
+                atg_path=atg_path,
+                hypotheses_path=hypotheses_path,
+            )
+            fuzzer_results = _run_fuzzer(
+                args=args,
+                benchmark_dir=benchmark_dir,
+                atg_path=fuzzer_atg_path,
+                hypotheses_path=fuzzer_hypotheses_path,
+                output_dir=output_dir,
+                progress=progress,
+            )
 
         # ---- Step 4: Aggregate report -------------------------------------
         report = {
@@ -205,7 +252,10 @@ def run_pipeline(args: argparse.Namespace) -> None:
                 "edges": len(atg_json.get("edges", [])),
                 "invariants": len(invariants),
             },
-            "module2": {"scenarios": len(scenarios)},
+            "module2": {
+                "scenarios": len(scenarios),
+                "rag_metadata": rag_metadata,
+            },
             "module3": {
                 "runs_attempted": args.runs if not args.skip_fuzzer else 0,
                 "runs_completed": len(fuzzer_results),
