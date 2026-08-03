@@ -1,1568 +1,1237 @@
 {
-  "bridge_name": "pgala",
-  "scenarios": [
+ "bridge_name": "pgala",
+ "scenarios": [
+  {
+   "scenario_id": "pgala_unauthorized_minter_20221120",
+   "target_invariant": "asset_conservation_total_supply",
+   "vulnerability_class": "broken_access_control",
+   "confidence": 0.9,
+   "retrieved_exploits": [
+    "orbit_20240101"
+   ],
+   "actions": [
     {
-      "scenario_id": "pgala_replay_mint_2024_01",
-      "target_invariant": "asset_conservation_total_locked_equals_minted_minus_fees",
-      "vulnerability_class": "signature_replay_no_nonce_tracking",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "signMintAuthorization(address,uint256,uint64)",
-          "params": {
-            "to": "0xAttackerEoa",
-            "amount": "1000000e18",
-            "nonce": 42
-          },
-          "description": "Obtain a legitimate off‑chain signed mint authorization from a user who deposited 1 M pGALA on the source chain. The signature (sig) is captured for reuse.",
-          "relay_mode": "faithful",
-          "step": 1
-        },
-        {
-          "chain": "bsc",
-          "contract": "LegacyCustodian",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerEoa",
-            "amount": "1000000e18",
-            "nonce": 42,
-            "signature": "0xCapturedSignature"
-          },
-          "description": "First replay of the captured signature. The contract does not store used nonces, so the mint succeeds and totalMinted increases by 1 M.",
-          "relay_mode": "replay",
-          "step": 2
-        },
-        {
-          "chain": "bsc",
-          "contract": "LegacyCustodian",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerEoa",
-            "amount": "1000000e18",
-            "nonce": 42,
-            "signature": "0xCapturedSignature"
-          },
-          "description": "Second replay of the same signature, minting another 1 M pGALA without any additional lock on the source chain.",
-          "relay_mode": "replay",
-          "step": 3
-        },
-        {
-          "chain": "bsc",
-          "contract": "LegacyCustodian",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerEoa",
-            "amount": "1000000e18",
-            "nonce": 42,
-            "signature": "0xCapturedSignature"
-          },
-          "description": "Third replay, further inflating the minted supply.",
-          "relay_mode": "replay",
-          "step": 4
-        },
-        {
-          "chain": "any",
-          "contract": "state_predicates",
-          "function": "verify",
-          "params": {
-            "source_totalLocked": "LegacyCustodian.totalLocked() == L0",
-            "dest_totalMinted": "LegacyCustodian.totalMinted() == M0 + 3_000_000e18",
-            "dest_totalFees": "LegacyCustodian.totalFees() == F0"
-          },
-          "description": "After the three replays, totalLocked on the source chain remains L0 while totalMinted on BSC increased by 3 M, breaking the invariant totalLocked == totalMinted - totalFees.",
-          "relay_mode": "faithful",
-          "step": 5
-        }
-      ],
-      "retrieved_exploits": [
-        "pgala_20221103",
-        "gempad_20240419"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Obtain a legitimate off‑chain signed mint authorization from a user who deposited 1 M pGALA on the source chain. The signature (sig) is captured for reuse."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "First replay of the captured signature. The contract does not store used nonces, so the mint succeeds and totalMinted increases by 1 M."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Second replay of the same signature, minting another 1 M pGALA without any additional lock on the source chain."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Third replay, further inflating the minted supply."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "step_5_executed",
-          "description": "After the three replays, totalLocked on the source chain remains L0 while totalMinted on BSC increased by 3 M, breaking the invariant totalLocked == totalMinted - totalFees."
-        }
-      ]
+     "step": 1,
+     "chain": "destination",
+     "actor": "Deployer",
+     "contract": "pGALAToken",
+     "function": "grantRole(bytes32,address)",
+     "parameters": {
+      "role": "0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6",
+      "account": "User"
+     },
+     "description": "The attacker, having compromised the 'Deployer' private key (who holds the contract's DEFAULT_ADMIN_ROLE), grants the MINTER_ROLE to an EOA they control, represented here as 'User'. This bypasses the intended minting authority of the LegacyCustodian contract.",
+     "waypoint": {
+      "predicate": "pGALAToken.hasRole(0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6, User) == true"
+     },
+     "params": {
+      "role": "0x9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6",
+      "account": "User"
+     }
     },
     {
-      "scenario_id": "pgala_sig_replay_mint_overmint",
-      "target_invariant": "asset_conservation_bridge_balance_matches_outstanding_mint",
-      "vulnerability_class": "signature_forgery",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "unknown",
-          "contract": "LegacyCustodian",
-          "function": "lock(uint256,address)",
-          "params": {
-            "amount": "1000e18",
-            "to": "0xAttackerDest"
-          },
-          "description": "Attacker locks 1,000 pGALA on the source chain. Bridge internal accounting updates bridgeLockedBalance = 1,000.",
-          "step": 1
-        },
-        {
-          "chain": "unknown",
-          "contract": "off‑chain relayer",
-          "function": "signMintAuthorization(address,uint256,uint64)",
-          "params": {
-            "to": "0xAttackerDest",
-            "amount": "1000e18",
-            "nonce": "1"
-          },
-          "description": "Legitimate off‑chain relayer produces a signed mint authorization (r,e,q,u,i,r,e,(!u,s,e,d)[nonce]) for the locked amount. Signature does NOT bind the amount field (vulnerability).",
-          "relay_mode": "faithful",
-          "step": 2
-        },
-        {
-          "chain": "bsc",
-          "contract": "LegacyCustodian",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerDest",
-            "amount": "1000e18",
-            "nonce": "1",
-            "signature": "0xValidSigFromStep2"
-          },
-          "description": "Attacker submits the signed mint to the destination bridge. totalMinted becomes 1,000, bridgeLockedBalance stays 1,000 – invariant holds.",
-          "step": 3
-        },
-        {
-          "chain": "bsc",
-          "contract": "LegacyCustodian",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerDest",
-            "amount": "1000e18",
-            "nonce": "2",
-            "signature": "0xValidSigFromStep2",
-            "tampered": true
-          },
-          "description": "Attacker re‑uses the same signature (signature does not cover amount/nonce) with a new nonce, causing the contract to mint an additional 1,000 pGALA without any extra lock. totalMinted = 2,000 while bridgeLockedBalance = 1,000, violating bridgeLockedBalance == totalMinted - totalRefunded.",
-          "relay_mode": "tampered",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "multichain_20220118"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 1,000 pGALA on the source chain. Bridge internal accounting updates bridgeLockedBalance = 1,000."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Legitimate off‑chain relayer produces a signed mint authorization (r,e,q,u,i,r,e,(!u,s,e,d)[nonce]) for the locked amount. Signature does NOT bind the amount field (vulnerability)."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker submits the signed mint to the destination bridge. totalMinted becomes 1,000, bridgeLockedBalance stays 1,000 – invariant holds."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker re‑uses the same signature (signature does not cover amount/nonce) with a new nonce, causing the contract to mint an additional 1,000 pGALA without any extra lock. totalMinted = 2,000 while bridgeLockedBalance = 1,000, violating bridgeLockedBalance == totalMinted - totalRefunded."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_fee_overcollection_2024_01",
-      "target_invariant": "asset_conservation_fees_never_exceed_minted",
-      "vulnerability_class": "fee_accounting_logic_bug",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "lock(address,uint256)",
-          "params": {
-            "to": "0xAttackerAddr",
-            "amount": "0"
-          },
-          "description": "Attacker calls lock with zero pGALA to generate a mint authorization (nonce N0) without affecting totalLocked.",
-          "state_predicate": "LegacyCustodian.totalLocked() == 0",
-          "step": 1
-        },
-        {
-          "chain": "ethereum",
-          "contract": "OffChainSigner",
-          "function": "signMintAuthorization(address,uint256,uint64)",
-          "params": {
-            "to": "0xAttackerAddr",
-            "amount": "0",
-            "nonce": "N0"
-          },
-          "description": "Attacker obtains a valid off‑chain signature for mint(amount=0, nonce=N0).",
-          "state_predicate": "signature.valid == true",
-          "step": 2
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerAddr",
-            "amount": "0",
-            "nonce": "N0",
-            "signature": "0xSignedData"
-          },
-          "relay_mode": "tampered",
-          "description": "Compromised relay calls mint with the signed authorization while sending an inflated msg.value (fee F = 10,000 pGALA‑equivalent) that the bridge records as fee but does not mint any tokens.",
-          "state_predicate": "pGALAToken.totalFees() == 10000 && pGALAToken.totalMinted() == 0",
-          "step": 3
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerAddr",
-            "amount": "0",
-            "nonce": "N1",
-            "signature": "0xSignedData2"
-          },
-          "relay_mode": "tampered",
-          "description": "Attacker repeats the tampered mint with a fresh nonce N1, again sending fee F = 10,000. The contract adds the fee to totalFees without increasing totalMinted.",
-          "state_predicate": "pGALAToken.totalFees() == 20000 && pGALAToken.totalMinted() == 0",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "meterio_20220205",
-        "metpassport_20220206"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker calls lock with zero pGALA to generate a mint authorization (nonce N0) without affecting totalLocked."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker obtains a valid off‑chain signature for mint(amount=0, nonce=N0)."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Compromised relay calls mint with the signed authorization while sending an inflated msg.value (fee F = 10,000 pGALA‑equivalent) that the bridge records as fee but does not mint any tokens."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker repeats the tampered mint with a fresh nonce N1, again sending fee F = 10,000. The contract adds the fee to totalFees without increasing totalMinted."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_replay_mint_2024_04_25",
-      "target_invariant": "asset_conservation_total_supply_reflects_locked_minus_refunded",
-      "vulnerability_class": "logic_bug_missing_nonce_tracking",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "lock(uint256)",
-          "params": {
-            "amount": "1000e18"
-          },
-          "description": "Honest user locks 1,000 pGALA on the source chain; LegacyCustodian updates its internal totalLocked counter.",
-          "waypoint": "LegacyCustodian.totalLocked() == 1000e18",
-          "step": 1
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerAddress0000000000000000000000000000",
-            "amount": "1000e18",
-            "nonce": "42",
-            "signature": "0xCapturedValidSignatureFromBridge"
-          },
-          "relay_mode": "faithful",
-          "description": "Bridge relay forwards the signed mint authorization to the destination token contract; first mint succeeds and totalSupply becomes 1,000.",
-          "waypoint": "pGALAToken.totalSupply() == 1000e18",
-          "step": 2
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerAddress0000000000000000000000000000",
-            "amount": "1000e18",
-            "nonce": "42",
-            "signature": "0xCapturedValidSignatureFromBridge"
-          },
-          "relay_mode": "tampered_replay",
-          "description": "Attacker re‑submits the same signed mint message (replay) because the contract does not mark the nonce as used; a second mint creates another 1,000 pGALA.",
-          "waypoint": "pGALAToken.totalSupply() == 2000e18",
-          "step": 3
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "totalSupply()",
-          "params": {},
-          "description": "Check invariant after replay: totalSupply (2,000) > totalLocked (1,000) – totalRefunded (0).",
-          "waypoint": "pGALAToken.totalSupply() != LegacyCustodian.totalLocked() - LegacyCustodian.totalRefunded()",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "pgala_20221103",
-        "thorchain_20210628"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Honest user locks 1,000 pGALA on the source chain; LegacyCustodian updates its internal totalLocked counter."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Bridge relay forwards the signed mint authorization to the destination token contract; first mint succeeds and totalSupply becomes 1,000."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker re‑submits the same signed mint message (replay) because the contract does not mark the nonce as used; a second mint creates another 1,000 pGALA."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Check invariant after replay: totalSupply (2,000) > totalLocked (1,000) – totalRefunded (0)."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_auth_mint_unauth_01",
-      "target_invariant": "authorization_mint_called_by_authorized_relayer",
-      "vulnerability_class": "access_control_bypass_via_unaudited_admin_function",
-      "confidence": 0.78,
-      "actions": [
-        {
-          "chain": "bsc",
-          "contract": "LegacyCustodian",
-          "function": "setAuthorizedRelayer(address)",
-          "params": {
-            "newRelayer": "0xAttackerContract000000000000000000000000000001"
-          },
-          "mode": "tampered",
-          "waypoint": "LegacyCustodian.authorizedRelayer() == 0xAttackerContract000000000000000000000000000001",
-          "step": 1,
-          "description": "Step 1"
-        },
-        {
-          "chain": "bsc",
-          "contract": "AttackerContract",
-          "function": "executeMint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerEOA00000000000000000000000000000002",
-            "amount": "1000000e18",
-            "deadline": "block.timestamp + 3600",
-            "signature": "0x"
-          },
-          "mode": "faithful",
-          "waypoint": "pGALAToken.balanceOf(0xAttackerEOA00000000000000000000000000000002) >= 1000000e18 && LegacyCustodian.totalLocked() == 0",
-          "step": 2,
-          "description": "Step 2"
-        }
-      ],
-      "retrieved_exploits": [
-        "evodefi_20220607",
-        "chainswap_20210711"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Step 2"
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_fake_deposit_proof_2024_04",
-      "target_invariant": "authorization_mint_requires_valid_deposit_proof",
-      "vulnerability_class": "fake_deposit_proof",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "lock(address,uint256,uint64)",
-          "params": {
-            "to": "0xAttackerAddr",
-            "amount": "1000000000000000000",
-            "lockId": "0xdeadbeef00000001"
-          },
-          "description": "Attacker creates a legitimate lock on the source chain to obtain a lockId that will be used later. State predicate: `LegacyCustodian.totalLocked() == 1e18` after this step.",
-          "step": 1
-        },
-        {
-          "chain": "relay",
-          "contract": "OffChainSigner",
-          "function": "signDepositProof(uint64 lockId,bytes data)",
-          "params": {
-            "lockId": "0xdeadbeef00000001",
-            "data": "0xdeadbeefcafebabe"
-          },
-          "relay_mode": "tampered",
-          "description": "Compromised relay node replaces the genuine Merkle/zk proof with a fabricated `proof` blob that does not correspond to any lock event. Predicate after tampering: `relay.proofValid == false` (but the node will claim true).",
-          "step": 2
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerAddr",
-            "amount": "1000000000000000000",
-            "lockId": "0xdeadbeef00000001",
-            "proof": "0xdeadbeefcafebabe"
-          },
-          "description": "Attacker calls mint on the destination chain using the tampered proof. The contract’s `verifyDepositProof` incorrectly returns true, violating the invariant. State predicate after mint: `pGALAToken.totalMinted() == 1e18` while `LegacyCustodian.totalLocked() == 1e18` (no additional lock) – the invariant expects a valid proof linking these two, which is absent.",
-          "step": 3
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "balanceOf(address)",
-          "params": {
-            "account": "0xAttackerAddr"
-          },
-          "description": "Attacker checks that the minted pGALA tokens are now in their wallet. Predicate: `pGALAToken.balanceOf(0xAttackerAddr) == 1e18`.",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "qubit_20220127",
-        "bnbbridge_20221007",
-        "gempad_20240419"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker creates a legitimate lock on the source chain to obtain a lockId that will be used later. State predicate: `LegacyCustodian.totalLocked() == 1e18` after this step."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Compromised relay node replaces the genuine Merkle/zk proof with a fabricated `proof` blob that does not correspond to any lock event. Predicate after tampering: `relay.proofValid == false` (but the node will claim true)."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker calls mint on the destination chain using the tampered proof. The contract’s `verifyDepositProof` incorrectly returns true, violating the invariant. State predicate after mint: `pGALAToken.totalMinted() == 1e18` while `LegacyCustodian.totalLocked() == 1e18` (no additional lock) – the invariant expects a valid proof linking these two, which is absent."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker checks that the minted pGALA tokens are now in their wallet. Predicate: `pGALAToken.balanceOf(0xAttackerAddr) == 1e18`."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_auth_unlock_replay_2024_04_30",
-      "target_invariant": "authorization_unlock_requires_matching_lock",
-      "vulnerability_class": "proof_replay",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "lock",
-          "params": {
-            "amount": "1000000000000000000000",
-            "recipient": "0xAttackerAddress000000000000000000000000000001"
-          },
-          "description": "Attacker locks 1,000 pGALA on the source chain, causing the bridge to emit a lockId (L1) and a signed mintProof that will be relayed.",
-          "waypoint": "LegacyCustodian.totalLocked() >= 1000000000000000000000",
-          "step": 1
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint",
-          "params": {
-            "to": "0xAttackerAddress000000000000000000000000000001",
-            "amount": "1000000000000000000000",
-            "lockId": "L1",
-            "mintProof": "0xProofBytesFromStep1"
-          },
-          "relay_mode": "faithful",
-          "description": "Faithful relay forwards the lock proof; the destination contract mints the corresponding wrapped tokens and records the mintProof.",
-          "waypoint": "pGALAToken.balanceOf(0xAttackerAddress000000000000000000000000000001) == 1000000000000000000000",
-          "step": 2
-        },
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "unlock",
-          "params": {
-            "lockId": "L2",
-            "mintProof": "0xProofBytesFromStep1"
-          },
-          "relay_mode": "replay",
-          "description": "Attacker re‑uses the previously obtained mintProof (which is not bound to a specific lockId) to call unlock with a fresh lockId L2, causing the contract to release tokens that were never locked.",
-          "waypoint": "LegacyCustodian.unlockedAmount(0xAttackerAddress000000000000000000000000000001) >= 1000000000000000000000",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "gempad_20240419",
-        "bnbbridge_20221007",
-        "chainswap_20210711"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 1,000 pGALA on the source chain, causing the bridge to emit a lockId (L1) and a signed mintProof that will be relayed."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Faithful relay forwards the lock proof; the destination contract mints the corresponding wrapped tokens and records the mintProof."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker re‑uses the previously obtained mintProof (which is not bound to a specific lockId) to call unlock with a fresh lockId L2, causing the contract to release tokens that were never locked."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_sig_forgery_tampered_replay_001",
-      "target_invariant": "authorization_mint_signature_matches_sender",
-      "vulnerability_class": "signature_forgery",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "requestMintAuthorization(address,uint256,uint64)",
-          "params": {
-            "to": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
-            "amount": "1000e18",
-            "nonce": "1"
-          },
-          "description": "Honest user Alice requests a bridge mint; off‑chain service signs hashMessage(to, amount, nonce, deadline) and returns signature `sigAlice` with deadline far in the future.",
-          "step": 1
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBb",
-            "amount": "1000e18",
-            "nonce": "1",
-            "signature": "0xSigAlice"
-          },
-          "relay_mode": "tampered",
-          "description": "Attacker intercepts the off‑chain payload, swaps `to` with his own address while keeping the original signature. Because the bridge contract mistakenly verifies `ECDSA.recover(hashMessage(to, amount, nonce, deadline), signature) == msg.sender` instead of `== to`, the check passes and tokens are minted to the attacker.",
-          "step": 2
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBbBb",
-            "amount": "1000e18",
-            "nonce": "1",
-            "signature": "0xSigAlice"
-          },
-          "relay_mode": "replay",
-          "description": "Since the contract does not enforce a per‑address nonce increment, the attacker re‑submits the same tampered payload, minting an additional 1000 pGALA.",
-          "step": 3
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Honest user Alice requests a bridge mint; off‑chain service signs hashMessage(to, amount, nonce, deadline) and returns signature `sigAlice` with deadline far in the future."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker intercepts the off‑chain payload, swaps `to` with his own address while keeping the original signature. Because the bridge contract mistakenly verifies `ECDSA.recover(hashMessage(to, amount, nonce, deadline), signature) == msg.sender` instead of `== to`, the check passes and tokens are minted to the attacker."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Since the contract does not enforce a per‑address nonce increment, the attacker re‑submits the same tampered payload, minting an additional 1000 pGALA."
-        }
-      ],
-      "retrieved_exploits": [
-        "chainswap_20210711",
-        "wormhole_20220202"
-      ]
-    },
-    {
-      "scenario_id": "pgala_nonce_reentrancy_2024_01",
-      "target_invariant": "uniqueness_nonce_used_at_most_once",
-      "vulnerability_class": "reentrancy_via_erc777_callback",
-      "confidence": 0.78,
-      "actions": [
-        {
-          "chain": "bsc",
-          "contract": "AttackerERC777",
-          "function": "constructor()",
-          "params": {
-            "bridgeAddress": "0xBridgeContractAddressPlaceholder",
-            "nonce": "0x1a2b3c4d5e6f7g8h",
-            "amount": "1000e18"
-          },
-          "description": "Deploy malicious ERC777 token that implements tokensReceived hook. The hook calls bridge.mint(to, amount, nonce, signature) with the same nonce received from the off‑chain signer.",
-          "step": 1
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerERC777Address",
-            "amount": "1000e18",
-            "nonce": "0x1a2b3c4d5e6f7g8h",
-            "signature": "0xValidSignatureFromLegacyCustodian"
-          },
-          "description": "Call the authorized mint function with a legitimate signature. Transfer of ERC777 tokens triggers tokensReceived on AttackerERC777, which re‑enters mint with the same nonce.",
-          "step": 2
-        },
-        {
-          "chain": "bsc",
-          "contract": "AttackerERC777",
-          "function": "tokensReceived(address,address,uint256,bytes,bytes,bytes)",
-          "params": {
-            "operator": "0xBridgeContractAddressPlaceholder",
-            "from": "0xBridgeContractAddressPlaceholder",
-            "amount": "1000e18",
-            "userData": "0x",
-            "operatorData": "0x",
-            "extraData": "0x"
-          },
-          "description": "Re‑enter bridge.mint inside the ERC777 callback using the same nonce, amount and a freshly generated signature (attacker controls the signing key after compromising the LegacyCustodian off‑chain signer).",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "qubit_20220127",
-        "meterio_20220205",
-        "evodefi_20220607"
-      ],
-      "state_waypoints": [
-        {
-          "predicate": "nonceUsed[0x1a2b3c4d5e6f7g8h] == true",
-          "description": "Nonce is marked used after outer mint call returns."
-        },
-        {
-          "predicate": "totalMinted == previousTotalMinted + 2000e18",
-          "description": "Bridge minted double the intended amount due to re‑entrancy."
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Deploy malicious ERC777 token that implements tokensReceived hook. The hook calls bridge.mint(to, amount, nonce, signature) with the same nonce received from the off‑chain signer."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Call the authorized mint function with a legitimate signature. Transfer of ERC777 tokens triggers tokensReceived on AttackerERC777, which re‑enters mint with the same nonce."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Re‑enter bridge.mint inside the ERC777 callback using the same nonce, amount and a freshly generated signature (attacker controls the signing key after compromising the LegacyCustodian off‑chain signer)."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_replay_mint_violation_001",
-      "target_invariant": "uniqueness_message_hash_processed_once",
-      "vulnerability_class": "replay_attack_missing_nonce_guard",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "signMint",
-          "params": {
-            "to": "0xAttackerAddress000000000000000000000000000001",
-            "amount": "1000000000000000000000",
-            "nonce": "42",
-            "signature": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-          },
-          "description": "Generate a legitimate off‑chain signed mint authorization for 1,000 pGALA with nonce 42.",
-          "waypoint_predicates": [
-            "LegacyCustodian.nonceUsed(0xAttackerAddress000000000000000000000000000001,42) == false"
-          ],
-          "step": 1
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint",
-          "params": {
-            "to": "0xAttackerAddress000000000000000000000000000001",
-            "amount": "1000000000000000000000",
-            "nonce": "42",
-            "signature": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-          },
-          "relay_mode": "faithful",
-          "description": "Relay the signed message to the BSC side‑chain; the bridge processes it and mints 1,000 pGALA.",
-          "waypoint_predicates": [
-            "pGALAToken.balanceOf(0xAttackerAddress000000000000000000000000000001) == 1000000000000000000000",
-            "processedMessage[keccak256(abi.encodePacked(0xAttackerAddress000000000000000000000000000001,1000000000000000000000,42,0xdeadbeef...))] == true"
-          ],
-          "step": 2
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint",
-          "params": {
-            "to": "0xAttackerAddress000000000000000000000000000001",
-            "amount": "1000000000000000000000",
-            "nonce": "42",
-            "signature": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-          },
-          "relay_mode": "replay",
-          "description": "A compromised relayer re‑sends the identical signed message. Because the contract hashes only (to,amount) and ignores the nonce, the same messageHash is recomputed, but the processedMessage check is bypassed due to a bug, allowing a second mint.",
-          "waypoint_predicates": [
-            "pGALAToken.balanceOf(0xAttackerAddress000000000000000000000000000001) == 2000000000000000000000",
-            "processedMessage[keccak256(abi.encodePacked(0xAttackerAddress000000000000000000000000000001,1000000000000000000000,42,0xdeadbeef...))] == true"
-          ],
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "nomad_20220801",
-        "evodefi_20220607"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Generate a legitimate off‑chain signed mint authorization for 1,000 pGALA with nonce 42."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Relay the signed message to the BSC side‑chain; the bridge processes it and mints 1,000 pGALA."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "A compromised relayer re‑sends the identical signed message. Because the contract hashes only (to,amount) and ignores the nonce, the same messageHash is recomputed, but the processedMessage check is bypassed due to a bug, allowing a second mint."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala-dup-lockid-replay-001",
-      "target_invariant": "uniqueness_lock_id_is_unique",
-      "vulnerability_class": "replay_duplicate_lock_id",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "lock(uint256 amount, uint64 deadline, bytes data)",
-          "params": {
-            "amount": "1000e18",
-            "deadline": "0",
-            "data": "0x"
-          },
-          "relay_mode": "faithful",
-          "waypoint_predicate": "LegacyCustodian.locks[keccak256(msg.sender,LegacyCustodian.nonce)].exists == false",
-          "description": "Attacker creates a legitimate lock; a new lockId is derived from sender+nonce and stored.",
-          "step": 1
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint(address to, uint256 amount, uint64 lockId, bytes signature)",
-          "params": {
-            "to": "0xAttackerAddress",
-            "amount": "1000e18",
-            "lockId": "keccak256(0xAttackerAddress,LegacyCustodian.nonce)",
-            "signature": "0xSignedByBridgeRelayer"
-          },
-          "relay_mode": "faithful",
-          "waypoint_predicate": "pGALAToken.mintRecords[lockId].executed == true",
-          "description": "Honest relayer forwards the signed mint message; destination bridge records the lockId as executed.",
-          "step": 2
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint(address to, uint256 amount, uint64 lockId, bytes signature)",
-          "params": {
-            "to": "0xAttackerAddress",
-            "amount": "1000e18",
-            "lockId": "keccak256(0xAttackerAddress,LegacyCustodian.nonce)",
-            "signature": "0xSignedByBridgeRelayer"
-          },
-          "relay_mode": "replay",
-          "waypoint_predicate": "pGALAToken.mintRecords[lockId].executed == true && pGALAToken.locks[lockId].exists == true",
-          "description": "Compromised relayer re‑sends the identical mint transaction; the contract does not check for existing lockId, causing a duplicate entry and violating the uniqueness invariant.",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "gempad_20240419"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker creates a legitimate lock; a new lockId is derived from sender+nonce and stored."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Honest relayer forwards the signed mint message; destination bridge records the lockId as executed."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Compromised relayer re‑sends the identical mint transaction; the contract does not check for existing lockId, causing a duplicate entry and violating the uniqueness invariant."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_refund_early_tampered_relay_001",
-      "target_invariant": "timeliness_refund_allowed_after_timeout",
-      "vulnerability_class": "logic_bug_signature_without_timestamp_check",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "lock(address,uint256,uint64)",
-          "params": {
-            "to": "0xAttackerAddress0000000000000000000000000000",
-            "amount": "1000000000000000000000",
-            "lockTimeout": "86400"
-          },
-          "description": "Attacker locks 1,000 pGALA with a 24‑hour timeout.",
-          "waypoint": "LegacyCustodian.locks[lockId].timestamp == block.timestamp && LegacyCustodian.locks[lockId].timeout == 86400"
-        },
-        {
-          "step": 2,
-          "chain": "relay",
-          "contract": "OffChainSigner",
-          "function": "signRefund(uint256,bytes)",
-          "params": {
-            "lockId": "lockId",
-            "signature": "0xFAKE_SIGNATURE"
-          },
-          "mode": "tampered",
-          "description": "Attacker‑controlled relay signs a refund authorization immediately after the lock, ignoring the timeout requirement.",
-          "waypoint": "Relay.signedRefunds[lockId] == true && block.timestamp < LegacyCustodian.locks[lockId].timestamp + 86400"
-        },
-        {
-          "step": 3,
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "refund(uint256,bytes)",
-          "params": {
-            "lockId": "lockId",
-            "signature": "0xFAKE_SIGNATURE"
-          },
-          "description": "Attacker calls refund before the timeout using the prematurely signed message, bypassing the invariant check.",
-          "waypoint": "LegacyCustodian.totalRefunded() == 1000000000000000000000 && block.timestamp < LegacyCustodian.locks[lockId].timestamp + 86400"
-        }
-      ],
-      "retrieved_exploits": [
-        "thorchain_20210629",
-        "thorchain_20210628"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 1,000 pGALA with a 24‑hour timeout."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Attacker‑controlled relay signs a refund authorization immediately after the lock, ignoring the timeout requirement."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker calls refund before the timeout using the prematurely signed message, bypassing the invariant check."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_refund_overpay_001",
-      "target_invariant": "timeliness_refund_cannot_exceed_locked_amount",
-      "vulnerability_class": "logic_bug_refund_overpay",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "lock(uint256 amount,address recipient)",
-          "params": {
-            "amount": "10000000000000000000",
-            "recipient": "0xAttackerEOA000000000000000000000000000000"
-          },
-          "description": "Attacker locks a small amount (10 pGALA) on the source chain, creating lockId = 1.",
-          "waypoint": "LegacyCustodian.locks(1).amount == 10000000000000000000",
-          "step": 1
-        },
-        {
-          "chain": "off‑chain",
-          "contract": "RelayHub",
-          "function": "forwardMintAuthorization",
-          "params": {
-            "lockId": 1,
-            "originalAmount": "10000000000000000000",
-            "tamperedAmount": "100000000000000000000"
-          },
-          "description": "Attacker intercepts the off‑chain signed mint authorization and tampers the amount field (relay mode = tampered).",
-          "relay_mode": "tampered",
-          "waypoint": "signedMessage.amount == 100000000000000000000",
-          "step": 2
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint(address to,uint256 amount)",
-          "params": {
-            "to": "0xAttackerEOA000000000000000000000000000000",
-            "amount": "100000000000000000000"
-          },
-          "description": "Destination bridge contract mints 100 pGALA to the attacker using the tampered authorization.",
-          "waypoint": "pGALAToken.balanceOf(0xAttackerEOA000000000000000000000000000000) == 100000000000000000000",
-          "step": 3
-        },
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "refund(uint256 lockId,uint256 refundAmount)",
-          "params": {
-            "lockId": 1,
-            "refundAmount": "100000000000000000000"
-          },
-          "description": "After the timelock expires, the bridge processes a refund using the amount recorded on the destination chain (100 pGALA), exceeding the originally locked 10 pGALA.",
-          "waypoint": "LegacyCustodian.refundsProcessed(1) == true && refundAmount > LegacyCustodian.locks(1).amount",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "thorchain_20210629",
-        "thorchain_20210628"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks a small amount (10 pGALA) on the source chain, creating lockId = 1."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker intercepts the off‑chain signed mint authorization and tampers the amount field (relay mode = tampered)."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Destination bridge contract mints 100 pGALA to the attacker using the tampered authorization."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "After the timelock expires, the bridge processes a refund using the amount recorded on the destination chain (100 pGALA), exceeding the originally locked 10 pGALA."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_timeliness_deadline_tamper_001",
-      "target_invariant": "timeliness_mint_must_be_before_deadline",
-      "vulnerability_class": "signature_forgery_via_tampered_relay",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "lock(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerEOA",
-            "amount": "1000000000000000000000",
-            "deadline": "1704067200",
-            "signature": "0xSignedByBridgeKey(keccak256(0xAttackerEOA,1000000000000000000000,1704067200))"
-          },
-          "description": "Attacker locks 1,000 pGALA on the source chain, obtaining a signed authorization whose deadline D = now+5 min.",
-          "waypoint": "LegacyCustodian.lockedAmount(0xAttackerEOA) == 1000000000000000000000",
-          "step": 1
-        },
-        {
-          "chain": "off‑chain",
-          "contract": "MaliciousRelay",
-          "function": "forwardMint(uint64 mode,bytes originalAuth)",
-          "params": {
-            "mode": "tampered",
-            "originalAuth": {
-              "to": "0xAttackerEOA",
-              "amount": "1000000000000000000000",
-              "deadline": "1704067200",
-              "signature": "0xSignedByBridgeKey(keccak256(0xAttackerEOA,1000000000000000000000,1704067200))"
-            },
-            "newDeadline": "1735603200"
-          },
-          "description": "The relay intercepts the event and forwards a mint message, altering the deadline field to D' = now+30 days while keeping the original signature unchanged.",
-          "waypoint": "Relay.tampered == true && Relay.lastForwardedDeadline == 1735603200",
-          "step": 2
-        },
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttackerEOA",
-            "amount": "1000000000000000000000",
-            "deadline": "1735603200",
-            "signature": "0xSignedByBridgeKey(keccak256(0xAttackerEOA,1000000000000000000000,1704067200))"
-          },
-          "description": "Destination bridge contract processes the tampered mint call. The contract only checks that block.timestamp ≤ supplied deadline and that the signature matches the signer, but it does **not** bind the deadline inside the signed payload, so the call succeeds after the original deadline.",
-          "waypoint": "pGALAToken.balanceOf(0xAttackerEOA) == 1000000000000000000000 && block.timestamp > 1704067200 && block.timestamp <= 1735603200",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "chainswap_20210711",
-        "wormhole_20220202"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 1,000 pGALA on the source chain, obtaining a signed authorization whose deadline D = now+5 min."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "The relay intercepts the event and forwards a mint message, altering the deadline field to D' = now+30 days while keeping the original signature unchanged."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Destination bridge contract processes the tampered mint call. The contract only checks that block.timestamp ≤ supplied deadline and that the signature matches the signer, but it does **not** bind the deadline inside the signed payload, so the call succeeds after the original deadline."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_nonce_reorder_01",
-      "target_invariant": "timeliness_relay_messages_processed_in_nonce_order",
-      "vulnerability_class": "relay_message_reordering",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "lock(address,uint256,uint64)",
-          "params": {
-            "from": "0xUserA",
-            "amount": 100,
-            "nonce": 10
-          },
-          "description": "User A locks 100 pGALA on the source chain, generating an off‑chain signed authorization with nonce 10.",
-          "state_predicate": "LegacyCustodian.pendingNonce[0xUserA] == 10"
-        },
-        {
-          "step": 2,
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "lock(address,uint256,uint64)",
-          "params": {
-            "from": "0xUserB",
-            "amount": 200,
-            "nonce": 11
-          },
-          "description": "User B locks 200 pGALA, producing a legitimate message with nonce 11.",
-          "state_predicate": "LegacyCustodian.pendingNonce[0xUserB] == 11"
-        },
-        {
-          "step": 3,
-          "chain": "bsc",
-          "contract": "LegacyCustodian",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttacker",
-            "amount": 500,
-            "nonce": 12,
-            "signature": "0xFakeSig_N12"
-          },
-          "relay_mode": "tampered",
-          "description": "Malicious relayer injects a fabricated mint message with nonce 12, amount 500 to attacker, using a forged signature.",
-          "state_predicate": "LegacyCustodian.lastProcessedNonce == 12 && pGALAToken.balanceOf(0xAttacker) == 500"
-        },
-        {
-          "step": 4,
-          "chain": "bsc",
-          "contract": "LegacyCustodian",
-          "function": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xUserB",
-            "amount": 200,
-            "nonce": 11,
-            "signature": "0xSig_N11"
-          },
-          "relay_mode": "faithful",
-          "description": "Later the legitimate message with nonce 11 is submitted; contract reverts because nonce is not sequential.",
-          "state_predicate": "LegacyCustodian.lastProcessedNonce == 12 && tx.reverted == true"
-        }
-      ],
-      "retrieved_exploits": [
-        "socket_20240116",
-        "polynetwork_20210810"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User A locks 100 pGALA on the source chain, generating an off‑chain signed authorization with nonce 10."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "User B locks 200 pGALA, producing a legitimate message with nonce 11."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Malicious relayer injects a fabricated mint message with nonce 12, amount 500 to attacker, using a forged signature."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Later the legitimate message with nonce 11 is submitted; contract reverts because nonce is not sequential."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_timeliness_refund_bypass_01",
-      "target_invariant": "timeliness_locked_funds_auto_refund_on_chain_halt",
-      "vulnerability_class": "pause_timeout_manipulation",
-      "confidence": 0.78,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "setLockTimeout(uint256)",
-          "params": {
-            "newTimeout": 0
-          },
-          "description": "Front‑run a transaction that sets `LegacyCustodian.lockTimeout` to 0. Predicate after execution: `LegacyCustodian.lockTimeout == 0`.",
-          "step": 1
-        },
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "pause()",
-          "params": {},
-          "description": "Call `pause()`; contract records `pauseTimestamp = block.timestamp`. Predicate after execution: `LegacyCustodian.paused == true && LegacyCustodian.pauseTimestamp == T0`.",
-          "step": 2
-        },
-        {
-          "chain": "bridgerelay",
-          "contract": "BridgeRelay",
-          "function": "relayPauseEvent(address,uint256)",
-          "params": {
-            "bridge": "LegacyCustodian",
-            "timestamp": 0
-          },
-          "description": "Relay the pause event to the destination chain (BSC) in **tampered** mode, injecting a stale timestamp (0). Destination contract now sees `pauseTimestamp == 0` while `paused == true`.",
-          "step": 3
-        },
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "lock(address,uint256)",
-          "params": {
-            "to": "0xAttackerAddress000000000000000000000000000001",
-            "amount": "1000000000000000000000"
-          },
-          "description": "Lock 1,000 pGALA tokens for the attacker, creating `lockId = 1`. Predicate after execution: `LegacyCustodian.totalLocked() >= 1000e18`.",
-          "step": 4
-        },
-        {
-          "chain": "ethereum",
-          "contract": "LegacyCustodian",
-          "function": "refund(uint256)",
-          "params": {
-            "lockId": 1
-          },
-          "description": "Attempt to trigger the auto‑refund. Because `paused == true` the contract’s refund modifier blocks the call, even though the invariant predicate `paused && block.timestamp >= pauseTimestamp + 2*lockTimeout` is now true (`0 + 2*0 == 0`). Refund reverts, leaving funds permanently locked.",
-          "step": 5
-        }
-      ],
-      "retrieved_exploits": [
-        "orbit_20240101",
-        "multichain_20220118"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Front‑run a transaction that sets `LegacyCustodian.lockTimeout` to 0. Predicate after execution: `LegacyCustodian.lockTimeout == 0`."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Call `pause()`; contract records `pauseTimestamp = block.timestamp`. Predicate after execution: `LegacyCustodian.paused == true && LegacyCustodian.pauseTimestamp == T0`."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Relay the pause event to the destination chain (BSC) in **tampered** mode, injecting a stale timestamp (0). Destination contract now sees `pauseTimestamp == 0` while `paused == true`."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Lock 1,000 pGALA tokens for the attacker, creating `lockId = 1`. Predicate after execution: `LegacyCustodian.totalLocked() >= 1000e18`."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "step_5_executed",
-          "description": "Attempt to trigger the auto‑refund. Because `paused == true` the contract’s refund modifier blocks the call, even though the invariant predicate `paused && block.timestamp >= pauseTimestamp + 2*lockTimeout` is now true (`0 + 2*0 == 0`). Refund reverts, leaving funds permanently locked."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_mint_overflow_2024_01",
-      "target_invariant": "authorization_mint_cannot_exceed_max_per_tx",
-      "vulnerability_class": "signature_amount_mismatch",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "ethereum",
-          "node_id": "LegacyCustodian",
-          "function_signature": "requestMintAuthorization(address,uint256)",
-          "params": {
-            "to": "0xAttacker000000000000000000000000000000000001",
-            "amount": 1000
-          },
-          "description": "Obtain a legitimate off‑chain signed mint authorization for the maximum allowed amount (maxMintPerTx = 1000). The signer’s off‑chain service returns a signature over (to, amount, nonce).",
-          "waypoint": "authSignature != 0"
-        },
-        {
-          "step": 2,
-          "chain": "bsc",
-          "node_id": "LegacyCustodian",
-          "function_signature": "mint(address,uint256,uint64,bytes)",
-          "params": {
-            "to": "0xAttacker000000000000000000000000000000000001",
-            "amount": 1000000,
-            "nonce": 42,
-            "signature": "0xSignedByBridge"
-          },
-          "relay_mode": "tampered",
-          "description": "Submit the mint transaction on the destination chain re‑using the same nonce and signature but inflating the amount field. The contract only verifies the signature against (to, nonce, extraData) and never binds the amount, allowing the oversized mint to pass the max‑per‑tx check.",
-          "waypoint": "pGALAToken.totalSupply() >= 1000000"
-        },
-        {
-          "step": 3,
-          "chain": "bsc",
-          "node_id": "pGALAToken",
-          "function_signature": "balanceOf(address)",
-          "params": {
-            "account": "0xAttacker000000000000000000000000000000000001"
-          },
-          "description": "Read the attacker’s token balance to confirm that the mint exceeded the protocol limit.",
-          "waypoint": "pGALAToken.balanceOf(0xAttacker000000000000000000000000000000000001) > 1000"
-        }
-      ],
-      "retrieved_exploits": [
-        "qubit_20220127",
-        "pnetwork_20210919"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Obtain a legitimate off‑chain signed mint authorization for the maximum allowed amount (maxMintPerTx = 1000). The signer’s off‑chain service returns a signature over (to, amount, nonce)."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Submit the mint transaction on the destination chain re‑using the same nonce and signature but inflating the amount field. The contract only verifies the signature against (to, nonce, extraData) and never binds the amount, allowing the oversized mint to pass the max‑per‑tx check."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Read the attacker’s token balance to confirm that the mint exceeded the protocol limit."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_fee_mismatch_replay_001",
-      "target_invariant": "asset_conservation_fee_distribution_preserves_total",
-      "vulnerability_class": "logic_bug_fee_accounting_replay",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "bsc",
-          "contract": "LegacyCustodian",
-          "function": "mint",
-          "params": {
-            "to": "0xAttacker00000000000000000000000000000000",
-            "amount": "1000000000000000000000",
-            "nonce": 1,
-            "signature": "0xValidSignatureForMint1"
-          },
-          "mode": "faithful",
-          "description": "First legitimate mint; feeRate = 1% → fee = 10e18.",
-          "state_predicate": "LegacyCustodian.totalFees == 10e18 && LegacyCustodian.remainingFees == 10e18 && feeCollector.balance == 0",
-          "step": 1
-        },
-        {
-          "chain": "bsc",
-          "contract": "LegacyCustodian",
-          "function": "mint",
-          "params": {
-            "to": "0xAttacker00000000000000000000000000000000",
-            "amount": "2000000000000000000000",
-            "nonce": 1,
-            "signature": "0xValidSignatureForMint1"
-          },
-          "mode": "replay",
-          "description": "Replay the same signed mint with a larger amount; contract only checks nonce/signature, not amount, so it adds a second fee of 20e18.",
-          "state_predicate": "LegacyCustodian.totalFees == 30e18 && LegacyCustodian.remainingFees == 30e18 && feeCollector.balance == 0",
-          "step": 2
-        },
-        {
-          "chain": "bsc",
-          "contract": "LegacyCustodian",
-          "function": "withdrawFees",
-          "params": {},
-          "mode": "faithful",
-          "description": "Attacker triggers fee withdrawal. Due to a bug the contract transfers only the fee recorded for the first mint (10e18) and resets remainingFees to 0.",
-          "state_predicate": "LegacyCustodian.totalFees == 30e18 && LegacyCustodian.remainingFees == 0 && feeCollector.balance == 10e18",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "metpassport_20220206",
-        "wormhole_fee_double_spend"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "First legitimate mint; feeRate = 1% → fee = 10e18."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Replay the same signed mint with a larger amount; contract only checks nonce/signature, not amount, so it adds a second fee of 20e18."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker triggers fee withdrawal. Due to a bug the contract transfers only the fee recorded for the first mint (10e18) and resets remainingFees to 0."
-        }
-      ]
-    },
-    {
-      "scenario_id": "pgala_replay_burn_proof_2024_04_27",
-      "target_invariant": "uniqueness_burn_proof_used_once",
-      "vulnerability_class": "replay_proof",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "bsc",
-          "contract": "pGALAToken",
-          "function": "burn(uint256 amount,bytes data)",
-          "params": {
-            "amount": "1000e18",
-            "data": "0x"
-          },
-          "description": "User (attacker) burns 1,000 pGALA on the destination chain to obtain a burn receipt that contains a Merkle proof of the burn event.",
-          "state_predicate": "destBurnEvent.emitted == true && burnProofHash == keccak256(abi.encodePacked(msg.sender, amount, block.number))",
-          "step": 1
-        },
-        {
-          "chain": "relay",
-          "relay_action": "forward",
-          "mode": "tampered",
-          "params": {
-            "proofHash": "burnProofHash",
-            "proofData": "burnProofBytes"
-          },
-          "description": "The relay node (controlled by the attacker) drops the original forward of the burn proof to the source chain, keeping the proof locally for later replay.",
-          "state_predicate": "relay.deliveredProof[burnProofHash] == false",
-          "step": 2
-        },
-        {
-          "chain": "unknownsource",
-          "contract": "LegacyCustodian",
-          "function": "claimMint(address to,uint256 amount,bytes burnProof)",
-          "params": {
-            "to": "0xAttackerEOA",
-            "amount": "1000e18",
-            "burnProof": "burnProofBytes"
-          },
-          "description": "Attacker submits the previously generated burn proof to the source‑chain custodian contract, triggering mint of 1,000 pGALA on the source chain.",
-          "state_predicate": "sourceLegacyCustodian.burnProofUsed(burnProofHash) == false && sourceLegacyCustodian.balanceOf(0xAttackerEOA) == 1000e18",
-          "step": 3
-        },
-        {
-          "chain": "unknownsource",
-          "contract": "LegacyCustodian",
-          "function": "claimMint(address to,uint256 amount,bytes burnProof)",
-          "params": {
-            "to": "0xAttackerEOA",
-            "amount": "1000e18",
-            "burnProof": "burnProofBytes"
-          },
-          "description": "Because the contract fails to mark the proof as used (bug in burnProofUsed mapping update), the attacker re‑submits the same proof and receives a second mint of 1,000 pGALA.",
-          "state_predicate": "sourceLegacyCustodian.burnProofUsed(burnProofHash) == false && sourceLegacyCustodian.balanceOf(0xAttackerEOA) == 2000e18",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "gempad_20240419",
-        "bnbbridge_20221007",
-        "thorchain_20210723"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "User (attacker) burns 1,000 pGALA on the destination chain to obtain a burn receipt that contains a Merkle proof of the burn event."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "The relay node (controlled by the attacker) drops the original forward of the burn proof to the source chain, keeping the proof locally for later replay."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker submits the previously generated burn proof to the source‑chain custodian contract, triggering mint of 1,000 pGALA on the source chain."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Because the contract fails to mark the proof as used (bug in burnProofUsed mapping update), the attacker re‑submits the same proof and receives a second mint of 1,000 pGALA."
-        }
-      ]
+     "step": 2,
+     "chain": "destination",
+     "actor": "User",
+     "contract": "pGALAToken",
+     "function": "mint(address,uint256)",
+     "parameters": {
+      "to": "User",
+      "amount": "5500000000000000000000000000"
+     },
+     "description": "The attacker ('User'), now possessing the MINTER_ROLE, calls the pGALAToken's public mint function directly. This creates 55 billion tokens out of thin air, violating asset conservation, as it did not originate from a valid, signed message processed by the LegacyCustodian.",
+     "waypoint": {
+      "predicate": "pGALAToken.totalSupply() >= 5500000000000000000000000000"
+     },
+     "params": {
+      "to": "User",
+      "amount": "5500000000000000000000000000"
+     }
     }
-  ]
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "The attacker, having compromised the 'Deployer' private key (who holds the contract's DEFAULT_ADMIN_ROLE), grants the MINTER_ROLE to an EOA they control, represented here as 'User'. This bypasses the intended minting authority of the LegacyCustodian contract."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "The attacker ('User'), now possessing the MINTER_ROLE, calls the pGALAToken's public mint function directly. This creates 55 billion tokens out of thin air, violating asset conservation, as it did not originate from a valid, signed message processed by the LegacyCustodian."
+    }
+   ]
+  },
+  {
+   "scenario_id": "pgala_reentrancy_double_mint_01",
+   "target_invariant": "asset_conservation_recipient_balance",
+   "vulnerability_class": "reentrancy",
+   "confidence": 0.8,
+   "description": "A re-entrancy vulnerability in the LegacyCustodian contract allows an attacker to execute a mint operation twice using the same signed message and nonce. This occurs if the contract follows a flawed Checks-Interactions-Effects pattern, where it calls the external pGALAToken contract (which may have ERC777-like hooks) before updating its own state (marking the nonce as used). An attacker can deploy a malicious recipient contract that, upon receiving tokens, calls back into the LegacyCustodian's mint function. Since the nonce has not yet been marked as used in the outer call frame, the re-entrant call succeeds, leading to a double mint for a single valid message.",
+   "retrieved_exploits": [
+    "qubit_20220128",
+    "feg_20220516"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "destination",
+     "actor": "Attacker",
+     "action_type": "contract_deployment",
+     "contract": "Attacker",
+     "function": "deploy",
+     "params": {
+      "contract_name": "MaliciousRecipient",
+      "source_code": "A contract implementing the ERC777 `tokensReceived` hook. This hook is programmed to call `LegacyCustodian.mint()` with the same parameters it is currently being called with."
+     },
+     "description": "Attacker deploys a malicious contract that acts as the recipient for the mint operation. This contract is designed to re-enter the `LegacyCustodian` contract via an ERC777 `tokensReceived` hook.",
+     "step": 1
+    },
+    {
+     "action_id": 2,
+     "chain": "destination",
+     "actor": "Attacker",
+     "action_type": "contract_call",
+     "contract": "LegacyCustodian",
+     "function": "mint",
+     "params": {
+      "to": "MaliciousRecipient.address",
+      "amount": "100000000000000000000",
+      "nonce": 42,
+      "sig": "<valid_signature_for_params>"
+     },
+     "description": "Attacker calls `mint` with a valid, signed message targeting the malicious contract. The `LegacyCustodian` validates the message and calls `pGALAToken.mint()`. This triggers the `tokensReceived` hook on `MaliciousRecipient`, which re-enters `LegacyCustodian.mint()` with the same parameters. The nonce check passes again, as the nonce has not yet been marked as used in the outer call.",
+     "waypoints": [
+      {
+       "type": "pre_condition",
+       "predicate": "pGALAToken.balanceOf(MaliciousRecipient.address) == 0 && LegacyCustodian.used(42) == false"
+      },
+      {
+       "type": "post_condition",
+       "predicate": "pGALAToken.balanceOf(MaliciousRecipient.address) == 200000000000000000000 && LegacyCustodian.used(42) == true"
+      }
+     ],
+     "step": 2
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker deploys a malicious contract that acts as the recipient for the mint operation. This contract is designed to re-enter the `LegacyCustodian` contract via an ERC777 `tokensReceived` hook."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 100000000000000000000",
+     "description": "Attacker calls `mint` with a valid, signed message targeting the malicious contract. The `LegacyCustodian` validates the message and calls `pGALAToken.mint()`. This triggers the `tokensReceived` hook on `MaliciousRecipient`, which re-enters `LegacyCustodian.mint()` with the same parameters. The nonce check passes again, as the nonce has not yet been marked as used in the outer call."
+    }
+   ]
+  },
+  {
+   "scenario_id": "pgala_mint_to_custodian_01",
+   "target_invariant": "asset_conservation_custodian_zero_balance",
+   "vulnerability_class": "logic_bug",
+   "confidence": 1.0,
+   "description": "An attacker exploits the lack of validation on the recipient address in the mint function. By specifying the LegacyCustodian contract itself as the recipient for a cross-chain transfer, they cause the trusted signer to generate a valid signature for this malicious request. When this signed message is executed, the LegacyCustodian mints pGALA tokens to its own address, violating the invariant that it should never hold assets and effectively trapping the funds within the logic contract. This mirrors the historical pGALA exploit.",
+   "retrieved_exploits": [
+    "pgala_20221103"
+   ],
+   "actions": [
+    {
+     "step": 1,
+     "type": "waypoint",
+     "chain": "destination",
+     "predicate": {
+      "contract": "pGALAToken",
+      "variable": "balanceOf",
+      "params": [
+       "LegacyCustodian.address"
+      ],
+      "comparison": "==",
+      "value": "0"
+     },
+     "description": "Initial state: The LegacyCustodian contract holds no pGALA tokens.",
+     "params": {}
+    },
+    {
+     "step": 2,
+     "type": "action",
+     "chain": "offchain",
+     "actor": "Signer",
+     "action": "sign_message",
+     "params": {
+      "to": "LegacyCustodian.address",
+      "amount": "55200000000000000000000000000",
+      "nonce": 1
+     },
+     "description": "Attacker initiates a cross-chain transfer, but specifies the LegacyCustodian contract itself as the recipient. The trusted Signer, lacking a blacklist for the recipient address, faithfully signs the mint authorization."
+    },
+    {
+     "step": 3,
+     "type": "action",
+     "chain": "destination",
+     "contract": "LegacyCustodian",
+     "function": "mint",
+     "params": {
+      "to": "LegacyCustodian.address",
+      "amount": "55200000000000000000000000000",
+      "nonce": 1,
+      "sig": "bytes:signature_from_step_2"
+     },
+     "description": "Attacker calls the public mint function with the validly signed message. The contract validates the signature and nonce, then proceeds to mint tokens directly to its own address, violating the invariant."
+    },
+    {
+     "step": 4,
+     "type": "waypoint",
+     "chain": "destination",
+     "predicate": {
+      "contract": "pGALAToken",
+      "variable": "balanceOf",
+      "params": [
+       "LegacyCustodian.address"
+      ],
+      "comparison": "==",
+      "value": "55200000000000000000000000000"
+     },
+     "description": "Final state: The LegacyCustodian contract now holds a non-zero balance of pGALA tokens, violating the asset conservation invariant.",
+     "params": {}
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Initial state: The LegacyCustodian contract holds no pGALA tokens."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker initiates a cross-chain transfer, but specifies the LegacyCustodian contract itself as the recipient. The trusted Signer, lacking a blacklist for the recipient address, faithfully signs the mint authorization."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "destRouter.totalMinted() >= 110400000000000000000000000000",
+     "description": "Attacker calls the public mint function with the validly signed message. The contract validates the signature and nonce, then proceeds to mint tokens directly to its own address, violating the invariant."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Final state: The LegacyCustodian contract now holds a non-zero balance of pGALA tokens, violating the asset conservation invariant."
+    }
+   ]
+  },
+  {
+   "scenario_id": "pgala_zero_mint_bypass_01",
+   "target_invariant": "asset_conservation_non_zero_mint",
+   "vulnerability_class": "access_control",
+   "confidence": 1.0,
+   "actions": [
+    {
+     "chain": "destination",
+     "contract": "pGALAToken",
+     "function": "mint(address,uint256)",
+     "params": {
+      "to": "attacker_eoa",
+      "amount": "0"
+     },
+     "description": "Attacker directly calls the public, unprotected `mint` function on the pGALA token contract. This bypasses the `LegacyCustodian` contract entirely, along with its security checks (signature validation, nonce replay protection, and the non-zero amount check), thus violating the system's asset conservation principle.",
+     "waypoints": [
+      {
+       "predicate": "emitted_event(pGALAToken, \"Transfer\", {\"from\": \"0x0000000000000000000000000000000000000000\", \"to\": \"attacker_eoa\", \"value\": \"0\"})",
+       "description": "A Transfer event for zero tokens is emitted by the pGALA contract, confirming the successful execution of the zero-amount mint. The transaction did not revert, proving the access control vulnerability."
+      }
+     ],
+     "step": 1
+    }
+   ],
+   "retrieved_exploits": [
+    "orbit_20240101"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker directly calls the public, unprotected `mint` function on the pGALA token contract. This bypasses the `LegacyCustodian` contract entirely, along with its security checks (signature validation, nonce replay protection, and the non-zero amount check), thus violating the system's asset conservation principle."
+    }
+   ]
+  },
+  {
+   "scenario_id": "PGALA_KEY_COMPROMISE_INFINITE_MINT",
+   "target_invariant": "asset_conservation_global_supply_cap",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.9,
+   "retrieved_exploits": [
+    "multichain_20230715"
+   ],
+   "preconditions": [
+    "The private key for the `Signer` actor is compromised and known to the attacker.",
+    "The total supply of pGALA is less than 5 billion tokens.",
+    "The total amount of locked GALA on the source chain is less than 5 billion tokens."
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "destination",
+     "actor": "Attacker",
+     "contract": "LegacyCustodian",
+     "function": "mint(address,uint256,uint64,bytes)",
+     "parameters": {
+      "to": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+      "amount": "5000000000000000000000000000",
+      "nonce": "1337",
+      "signature": "[SIGNATURE_GENERATED_WITH_COMPROMISED_KEY]"
+     },
+     "description": "Attacker calls `mint` with an arbitrarily large amount of tokens. The signature is valid because it's generated with the compromised Signer key. The nonce is a fresh, unused value.",
+     "waypoints": [
+      {
+       "predicate": "LegacyCustodian.used(1337) == false"
+      }
+     ],
+     "step": 1,
+     "params": {
+      "to": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+      "amount": "5000000000000000000000000000",
+      "nonce": "1337",
+      "signature": "[SIGNATURE_GENERATED_WITH_COMPROMISED_KEY]"
+     }
+    },
+    {
+     "action_id": 2,
+     "chain": "destination",
+     "actor": "LegacyCustodian",
+     "contract": "pGALAToken",
+     "function": "mint(address,uint256)",
+     "description": "The LegacyCustodian contract validates the attacker's signature. Since all on-chain checks pass (valid signature, unused nonce), it makes an authorized call to the pGALA token contract to mint the tokens.",
+     "parameters": {
+      "to": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+      "amount": "5000000000000000000000000000"
+     },
+     "waypoints": [
+      {
+       "predicate": "LegacyCustodian.used(1337) == true"
+      },
+      {
+       "predicate": "pGALAToken.totalSupply() > 5000000000000000000000000000"
+      },
+      {
+       "predicate": "pGALAToken.balanceOf(0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef) >= 5000000000000000000000000000"
+      }
+     ],
+     "step": 2,
+     "params": {
+      "to": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+      "amount": "5000000000000000000000000000"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker calls `mint` with an arbitrarily large amount of tokens. The signature is valid because it's generated with the compromised Signer key. The nonce is a fresh, unused value."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "The LegacyCustodian contract validates the attacker's signature. Since all on-chain checks pass (valid signature, unused nonce), it makes an authorized call to the pGALA token contract to mint the tokens."
+    }
+   ]
+  },
+  {
+   "scenario_id": "pgala_unprotected_mint_01",
+   "target_invariant": "authorization_valid_signature",
+   "vulnerability_class": "access_control",
+   "confidence": 1.0,
+   "actions": [
+    {
+     "step": 1,
+     "type": "waypoint",
+     "chain": "destination",
+     "description": "Initial state: Attacker has no pGALA tokens and the total supply is at a normal level.",
+     "predicate": "pGALAToken.balanceOf(Minter) == 0 && pGALAToken.totalSupply() < 1000000000000000000000000",
+     "params": {}
+    },
+    {
+     "step": 2,
+     "type": "action",
+     "chain": "destination",
+     "caller": "Minter",
+     "target": "pGALAToken",
+     "function": "mint(address,uint256)",
+     "parameters": {
+      "to": "Minter",
+      "amount": "5500000000000000000000000000"
+     },
+     "description": "Attacker calls the public `mint` function on the `pGALAToken` contract. This bypasses the `LegacyCustodian` contract entirely, thus circumventing the signature verification logic that the `authorization_valid_signature` invariant is intended to describe. This attack hypothesizes that the `authorization_custodian_is_minter` invariant is not correctly enforced in the `pGALAToken` contract.",
+     "params": {
+      "to": "Minter",
+      "amount": "5500000000000000000000000000"
+     },
+     "from": "Minter"
+    },
+    {
+     "step": 3,
+     "type": "waypoint",
+     "chain": "destination",
+     "description": "Final state: Attacker has minted 5.5 billion pGALA tokens without a valid signature, violating the authorization model.",
+     "predicate": "pGALAToken.balanceOf(Minter) == 5500000000000000000000000000",
+     "params": {}
+    }
+   ],
+   "retrieved_exploits": [
+    "synapse_20211106"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Initial state: Attacker has no pGALA tokens and the total supply is at a normal level."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker calls the public `mint` function on the `pGALAToken` contract. This bypasses the `LegacyCustodian` contract entirely, thus circumventing the signature verification logic that the `authorization_valid_signature` invariant is intended to describe. This attack hypothesizes that the `authorization_custodian_is_minter` invariant is not correctly enforced in the `pGALAToken` contract."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Final state: Attacker has minted 5.5 billion pGALA tokens without a valid signature, violating the authorization model."
+    }
+   ]
+  },
+  {
+   "scenario_id": "pgala-custodian-takeover-01",
+   "target_invariant": "authorization_custodian_is_minter",
+   "vulnerability_class": "misconfiguration",
+   "confidence": 0.9,
+   "description": "An attacker exploits an unprotected initialization function in the pGALAToken contract. By calling `setCustodian` before the legitimate deployer, the attacker designates themselves as the authorized minter. They then proceed to mint an excessive amount of tokens, violating the principle that only the intended LegacyCustodian contract should have minting authority. This scenario mirrors the historical pGALA exploit.",
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "destination",
+     "actor": "Minter",
+     "contract_or_relay_action": "pGALAToken",
+     "function": "setCustodian",
+     "parameters": {
+      "_custodian": "Minter"
+     },
+     "description": "The pGALAToken contract was deployed with an unprotected initialization function `setCustodian`. The attacker calls this function, setting their own address as the authorized custodian before the legitimate custodian is assigned.",
+     "waypoints": [
+      "pGALAToken.custodianAddress == Minter"
+     ],
+     "step": 1,
+     "params": {
+      "_custodian": "Minter"
+     }
+    },
+    {
+     "action_id": 2,
+     "chain": "destination",
+     "actor": "Minter",
+     "contract_or_relay_action": "pGALAToken",
+     "function": "mint",
+     "parameters": {
+      "to": "Minter",
+      "amount": "5600000000000000000000000000"
+     },
+     "description": "Now registered as the custodian, the attacker calls the `mint` function. The call succeeds because `msg.sender` matches the `custodianAddress` they just set, violating the invariant that only the intended LegacyCustodian should be able to mint.",
+     "waypoints": [
+      "pGALAToken.balanceOf(Minter) > 0",
+      "pGALAToken.totalSupply() > 0"
+     ],
+     "step": 2,
+     "params": {
+      "to": "Minter",
+      "amount": "5600000000000000000000000000"
+     }
+    }
+   ],
+   "retrieved_exploits": [
+    "pgala_20221103"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "The pGALAToken contract was deployed with an unprotected initialization function `setCustodian`. The attacker calls this function, setting their own address as the authorized custodian before the legitimate custodian is assigned."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "Now registered as the custodian, the attacker calls the `mint` function. The call succeeds because `msg.sender` matches the `custodianAddress` they just set, violating the invariant that only the intended LegacyCustodian should be able to mint."
+    }
+   ]
+  },
+  {
+   "scenario_id": "pgala_signer_takeover_01",
+   "target_invariant": "authorization_signer_immutability",
+   "vulnerability_class": "access_control",
+   "confidence": 1.0,
+   "description": "An attacker discovers a public or improperly secured function on the LegacyCustodian contract that allows changing the trusted signer address. The attacker replaces the legitimate signer with an address they control. They then use this new authority to sign a malicious mint transaction, creating a vast quantity of pGALA tokens out of thin air and draining the bridge's value.",
+   "actions": [
+    {
+     "action_id": "usurp_signer_role",
+     "chain": "destination",
+     "target": {
+      "node_id": "LegacyCustodian",
+      "type": "contract"
+     },
+     "call": {
+      "function_signature": "setSigner(address)",
+      "parameters": {
+       "newSigner": "0xATTACKER"
+      },
+      "caller": "0xATTACKER"
+     },
+     "description": "Attacker calls a public `setSigner` function on the LegacyCustodian contract, replacing the legitimate signer address with their own.",
+     "waypoints": {
+      "after": [
+       {
+        "type": "state_predicate",
+        "predicate": "LegacyCustodian.signer == 0xATTACKER"
+       }
+      ]
+     },
+     "step": 1,
+     "params": {}
+    },
+    {
+     "action_id": "forge_and_mint",
+     "chain": "destination",
+     "target": {
+      "node_id": "LegacyCustodian",
+      "type": "contract"
+     },
+     "call": {
+      "function_signature": "mint(address,uint256,uint64,bytes)",
+      "parameters": {
+       "to": "0xATTACKER",
+       "amount": "5500000000000000000000000000000",
+       "nonce": "1",
+       "signature": "0xFORGED_SIG_FROM_ATTACKER"
+      },
+      "caller": "0xATTACKER"
+     },
+     "description": "Attacker, now the trusted signer, forges a signature for a malicious mint operation and executes it, creating 55 billion pGALA tokens.",
+     "waypoints": {
+      "after": [
+       {
+        "type": "state_predicate",
+        "predicate": "pGALAToken.balanceOf(0xATTACKER) >= 5500000000000000000000000000000"
+       },
+       {
+        "type": "state_predicate",
+        "predicate": "LegacyCustodian.used[1] == true"
+       }
+      ]
+     },
+     "step": 2,
+     "params": {}
+    }
+   ],
+   "retrieved_exploits": [
+    "orbit_20240101",
+    "qbridge_20220128",
+    "anyswap_20210710"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker calls a public `setSigner` function on the LegacyCustodian contract, replacing the legitimate signer address with their own."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker, now the trusted signer, forges a signature for a malicious mint operation and executes it, creating 55 billion pGALA tokens."
+    }
+   ]
+  },
+  {
+   "scenario_id": "pgala_signer_hijack_01",
+   "target_invariant": "authorization_signer_change_restricted",
+   "vulnerability_class": "unprotected_privileged_function",
+   "confidence": 0.95,
+   "description": "An attacker discovers that the `LegacyCustodian` contract, which controls minting logic for pGALA, has an unprotected function that allows changing the trusted signer address. This is analogous to an uninitialized proxy where anyone can claim ownership. The attacker calls this function to set their own address as the new signer, then proceeds to mint an enormous quantity of unbacked pGALA tokens to themselves, violating the core asset conservation principle of the bridge.",
+   "actions": [
+    {
+     "action_id": "1",
+     "chain": "destination",
+     "target": "LegacyCustodian",
+     "function": "setSigner",
+     "parameters": {
+      "newSigner": "attacker.address"
+     },
+     "description": "Attacker calls an unprotected `setSigner` function on the LegacyCustodian contract. The function lacks the expected `require(msg.sender == owner)` check, allowing the attacker to replace the legitimate off-chain signer with their own address.",
+     "waypoint": {
+      "predicate": "LegacyCustodian.signer == attacker.address"
+     },
+     "step": 1,
+     "params": {
+      "newSigner": "attacker.address"
+     }
+    },
+    {
+     "action_id": "2",
+     "chain": "destination",
+     "target": "LegacyCustodian",
+     "function": "mint",
+     "parameters": {
+      "to": "attacker.address",
+      "amount": "5600000000000000000000000000",
+      "nonce": 1,
+      "sig": "signed_by(attacker, hash(attacker.address, 5600000000000000000000000000, 1))"
+     },
+     "description": "Now that the attacker's address is the trusted `signer`, they call the public `mint` function with a self-signed message. The signature verification passes, causing the contract to mint 5.6 billion pGALA tokens to the attacker's address.",
+     "waypoint": {
+      "predicate": "pGALAToken.balanceOf(attacker.address) > 5000000000000000000000000000"
+     },
+     "step": 2,
+     "params": {
+      "to": "attacker.address",
+      "amount": "5600000000000000000000000000",
+      "nonce": 1,
+      "sig": "signed_by(attacker, hash(attacker.address, 5600000000000000000000000000, 1))"
+     }
+    }
+   ],
+   "retrieved_exploits": [
+    "pnetwork_xscope"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker calls an unprotected `setSigner` function on the LegacyCustodian contract. The function lacks the expected `require(msg.sender == owner)` check, allowing the attacker to replace the legitimate off-chain signer with their own address."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "Now that the attacker's address is the trusted `signer`, they call the public `mint` function with a self-signed message. The signature verification passes, causing the contract to mint 5.6 billion pGALA tokens to the attacker's address."
+    }
+   ]
+  },
+  {
+   "scenario_id": "pgala-zero-signer-mint",
+   "target_invariant": "authorization_signer_not_zero",
+   "vulnerability_class": "misconfiguration",
+   "confidence": 1.0,
+   "description": "A misconfiguration during the deployment of the LegacyCustodian contract sets the trusted signer to the zero address. This allows any user to bypass signature verification for the mint function, as ecrecover on an invalid signature returns address(0), which matches the misconfigured signer address. An attacker exploits this to mint an arbitrarily large amount of pGALA tokens to their own address.",
+   "actions": [
+    {
+     "action_id": "deploy_with_zero_signer",
+     "action_type": "contract_deployment",
+     "chain": "destination",
+     "actor": "Deployer",
+     "contract": "LegacyCustodian",
+     "parameters": {
+      "_signer": "0x0000000000000000000000000000000000000000",
+      "pGALAAddr": "pGALA_TOKEN_ADDRESS"
+     },
+     "description": "The Deployer initializes the LegacyCustodian contract, but due to a script error or malicious intent, provides the zero address as the trusted signer. This deployment succeeds because the constructor lacks a zero-address check for the signer.",
+     "waypoints": [
+      {
+       "predicate": "LegacyCustodian.signer == '0x0000000000000000000000000000000000000000'"
+      }
+     ],
+     "step": 1,
+     "params": {
+      "_signer": "0x0000000000000000000000000000000000000000",
+      "pGALAAddr": "pGALA_TOKEN_ADDRESS"
+     }
+    },
+    {
+     "action_id": "exploit_mint",
+     "action_type": "contract_interaction",
+     "chain": "destination",
+     "actor": "User",
+     "contract": "LegacyCustodian",
+     "function": "mint(address,uint256,uint64,bytes)",
+     "parameters": {
+      "to": "ATTACKER_ADDRESS",
+      "amount": "55000000000000000000000000000",
+      "nonce": 1,
+      "sig": "0xdeadbeef"
+     },
+     "description": "An attacker, observing the zero-address signer, calls the mint function. They provide their own address, a massive token amount, a valid nonce, and arbitrary garbage data for the signature. The internal ecrecover call on the garbage signature returns address(0), which matches the contract's signer, thus authorizing the mint.",
+     "waypoints": [
+      {
+       "predicate": "pGALAToken.balanceOf('ATTACKER_ADDRESS') == '55000000000000000000000000000'"
+      },
+      {
+       "predicate": "LegacyCustodian.used(1) == true"
+      }
+     ],
+     "step": 2,
+     "params": {
+      "to": "ATTACKER_ADDRESS",
+      "amount": "55000000000000000000000000000",
+      "nonce": 1,
+      "sig": "0xdeadbeef"
+     }
+    }
+   ],
+   "retrieved_exploits": [
+    "anyswap_20210710"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "The Deployer initializes the LegacyCustodian contract, but due to a script error or malicious intent, provides the zero address as the trusted signer. This deployment succeeds because the constructor lacks a zero-address check for the signer."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "An attacker, observing the zero-address signer, calls the mint function. They provide their own address, a massive token amount, a valid nonce, and arbitrary garbage data for the signature. The internal ecrecover call on the garbage signature returns address(0), which matches the contract's signer, thus authorizing the mint."
+    }
+   ]
+  },
+  {
+   "scenario_id": "pgala_reorg_replay_01",
+   "target_invariant": "uniqueness_nonce_replay_protection",
+   "vulnerability_class": "logic_bug",
+   "confidence": 1.0,
+   "description": "An attacker exploits the probabilistic finality of the destination chain to perform a double-spend. By inducing a short chain reorganization (reorg), the attacker reverts a successful mint transaction and replays it in the new canonical chain. This bypasses the nonce-based replay protection because the state marking the nonce as 'used' is also reverted. The result is two successful mints for a single deposit, violating the nonce uniqueness invariant on the second execution and leading to asset conservation violation.",
+   "retrieved_exploits": [
+    "pnetwork_20210919"
+   ],
+   "actions": [
+    {
+     "action_id": "a1_initial_mint",
+     "chain": "destination",
+     "contract": "LegacyCustodian",
+     "function": "mint",
+     "parameters": {
+      "to": "0xattacker",
+      "amount": "1000000000000000000",
+      "nonce": 123,
+      "sig": "0xVALID_SIGNATURE_FOR_NONCE_123"
+     },
+     "description": "Attacker, acting as a legitimate user, submits a valid mint transaction for 1 pGALA. The transaction is included in block N.",
+     "step": 1,
+     "params": {
+      "to": "0xattacker",
+      "amount": "1000000000000000000",
+      "nonce": 123,
+      "sig": "0xVALID_SIGNATURE_FOR_NONCE_123"
+     }
+    },
+    {
+     "action_id": "w1_post_mint_in_reorged_block",
+     "waypoint": {
+      "description": "After the mint in block N, the attacker's balance is credited and the nonce is marked as used. This state is temporary and will be reverted.",
+      "predicate": "pGALAToken.balanceOf(0xattacker) == 1000000000000000000 && LegacyCustodian.used[123] == true"
+     },
+     "step": 2,
+     "chain": "destination",
+     "params": {},
+     "description": "Step 2"
+    },
+    {
+     "action_id": "a2_induce_reorg",
+     "chain": "destination",
+     "description": "Attacker, through MEV or miner collusion, orphans block N by mining and propagating a new block N' from parent N-1. This reverts all state changes from block N.",
+     "comment": "This action represents a manipulation of the underlying blockchain consensus, executable in a fuzzer via a 'rewind' or 'reorg' cheat code.",
+     "step": 3,
+     "params": {}
+    },
+    {
+     "action_id": "w2_post_reorg",
+     "waypoint": {
+      "description": "After the reorg, the state is reset to that of block N-1. The attacker's balance is zeroed out and the nonce is marked as unused again.",
+      "predicate": "pGALAToken.balanceOf(0xattacker) == 0 && LegacyCustodian.used[123] == false"
+     },
+     "step": 4,
+     "chain": "destination",
+     "params": {},
+     "description": "Step 4"
+    },
+    {
+     "action_id": "a3_replay_mint",
+     "chain": "destination",
+     "contract": "LegacyCustodian",
+     "function": "mint",
+     "parameters": {
+      "to": "0xattacker",
+      "amount": "1000000000000000000",
+      "nonce": 123,
+      "sig": "0xVALID_SIGNATURE_FOR_NONCE_123"
+     },
+     "description": "Attacker includes the identical mint transaction from action 'a1' in the new canonical block N'. The 'require(!used[nonce])' check passes because the state from block N was reverted.",
+     "step": 5,
+     "params": {
+      "to": "0xattacker",
+      "amount": "1000000000000000000",
+      "nonce": 123,
+      "sig": "0xVALID_SIGNATURE_FOR_NONCE_123"
+     }
+    },
+    {
+     "action_id": "w3_final_state",
+     "waypoint": {
+      "description": "The replayed mint succeeds, crediting the attacker's account. The nonce is now marked as used in the canonical chain. The attacker has successfully received tokens from a replayed message, violating the invariant.",
+      "predicate": "pGALAToken.balanceOf(0xattacker) == 1000000000000000000 && LegacyCustodian.used[123] == true"
+     },
+     "step": 6,
+     "chain": "destination",
+     "params": {},
+     "description": "Step 6"
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "Attacker, acting as a legitimate user, submits a valid mint transaction for 1 pGALA. The transaction is included in block N."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Step 2"
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker, through MEV or miner collusion, orphans block N by mining and propagating a new block N' from parent N-1. This reverts all state changes from block N."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Step 4"
+    },
+    {
+     "waypoint_id": "w5",
+     "after_step": 5,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "Attacker includes the identical mint transaction from action 'a1' in the new canonical block N'. The 'require(!used[nonce])' check passes because the state from block N was reverted."
+    },
+    {
+     "waypoint_id": "w6",
+     "after_step": 6,
+     "predicate": "step_6_executed",
+     "description": "Step 6"
+    }
+   ]
+  },
+  {
+   "scenario_id": "pgala_malicious_upgrade_nonce_replay",
+   "target_invariant": "uniqueness_nonce_consumption",
+   "vulnerability_class": "MaliciousUpgrade",
+   "confidence": 0.7,
+   "description": "An attacker with control over the LegacyCustodian proxy admin upgrades the implementation to a malicious version. The malicious implementation's `mint` function omits the step where a nonce is marked as used. This allows the attacker to replay a valid, signed mint message multiple times to mint unlimited tokens against a single nonce.",
+   "actions": [
+    {
+     "chain": "destination",
+     "node_id": "User",
+     "action": "DEPLOY",
+     "params": {
+      "contract_name": "MaliciousCustodianImpl"
+     },
+     "description": "Attacker deploys a malicious implementation of the LegacyCustodian contract. This version's `mint` function is identical to the original, but omits the `used[nonce] = true;` line.",
+     "waypoint": "MaliciousCustodianImpl.address is known",
+     "step": 1
+    },
+    {
+     "chain": "destination",
+     "node_id": "LegacyCustodian",
+     "action": "upgradeTo",
+     "params": {
+      "newImplementation": "MaliciousCustodianImpl.address"
+     },
+     "description": "Attacker, having previously compromised the proxy admin role, calls `upgradeTo` on the LegacyCustodian proxy to point it to the malicious implementation.",
+     "waypoint": "LegacyCustodian.implementation_address == MaliciousCustodianImpl.address",
+     "step": 2
+    },
+    {
+     "chain": "offchain",
+     "node_id": "Signer",
+     "action": "sign",
+     "params": {
+      "to": "attacker_address",
+      "amount": "50000000000000000000000",
+      "nonce": 1337
+     },
+     "description": "The off-chain Signer, unaware of the malicious upgrade, provides a valid signature for a mint transaction requested by the attacker.",
+     "waypoint": "Valid signature for nonce 1337 is known",
+     "step": 3
+    },
+    {
+     "chain": "destination",
+     "node_id": "LegacyCustodian",
+     "action": "mint",
+     "params": {
+      "to": "attacker_address",
+      "amount": "50000000000000000000000",
+      "nonce": 1337,
+      "signature": "signature_from_step_3"
+     },
+     "description": "Attacker submits the first mint transaction. The call succeeds because the signature and nonce are valid. Tokens are minted, but the malicious implementation does not mark nonce 1337 as used.",
+     "waypoint": "pGALAToken.balanceOf(attacker_address) == 5e22 && LegacyCustodian.used(1337) == false",
+     "step": 4
+    },
+    {
+     "chain": "destination",
+     "node_id": "LegacyCustodian",
+     "action": "mint",
+     "params": {
+      "to": "attacker_address",
+      "amount": "50000000000000000000000",
+      "nonce": 1337,
+      "signature": "signature_from_step_3"
+     },
+     "description": "Attacker replays the exact same transaction. The `require(!used[nonce])` check passes again, as the nonce was never consumed. A second batch of tokens is minted, violating the uniqueness invariant.",
+     "waypoint": "pGALAToken.balanceOf(attacker_address) == 1e23",
+     "step": 5
+    }
+   ],
+   "retrieved_exploits": [
+    "synapse_bridge_xscope",
+    "qubit_bridge_xscope",
+    "wormhole_xscope"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker deploys a malicious implementation of the LegacyCustodian contract. This version's `mint` function is identical to the original, but omits the `used[nonce] = true;` line."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker, having previously compromised the proxy admin role, calls `upgradeTo` on the LegacyCustodian proxy to point it to the malicious implementation."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "The off-chain Signer, unaware of the malicious upgrade, provides a valid signature for a mint transaction requested by the attacker."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Attacker submits the first mint transaction. The call succeeds because the signature and nonce are valid. Tokens are minted, but the malicious implementation does not mark nonce 1337 as used."
+    },
+    {
+     "waypoint_id": "w5",
+     "after_step": 5,
+     "predicate": "step_5_executed",
+     "description": "Attacker replays the exact same transaction. The `require(!used[nonce])` check passes again, as the nonce was never consumed. A second batch of tokens is minted, violating the uniqueness invariant."
+    }
+   ]
+  },
+  {
+   "scenario_id": "pgala_upgrade_mint_to_zero_01",
+   "target_invariant": "uniqueness_mint_to_non_zero_address",
+   "vulnerability_class": "unprotected_upgrade",
+   "confidence": 0.9,
+   "description": "An attacker with control over the pGALA token's ProxyAdmin owner address upgrades the token's implementation to a malicious contract. This new implementation contains a public `mint` function that lacks the check preventing mints to the zero address. The attacker then calls this function to mint tokens to `address(0)`, violating the invariant and bypassing the security controls in the `LegacyCustodian` contract.",
+   "retrieved_exploits": [
+    "orbit_20240101"
+   ],
+   "actions": [
+    {
+     "step": 1,
+     "action_type": "deploy",
+     "chain": "destination",
+     "contract": "User",
+     "caller": "User",
+     "function": "deploy_contract",
+     "parameters": {
+      "contract_name": "MaliciousGalaV2",
+      "source_code": "contract MaliciousGalaV2 { function mint(address to, uint256 amount) public { /* internal mint call */ } }"
+     },
+     "description": "Attacker deploys a malicious pGALA implementation contract. This contract exposes a public `mint` function without any access control or safety checks.",
+     "params": {
+      "contract_name": "MaliciousGalaV2",
+      "source_code": "contract MaliciousGalaV2 { function mint(address to, uint256 amount) public { /* internal mint call */ } }"
+     },
+     "from": "User"
+    },
+    {
+     "step": 2,
+     "action_type": "call",
+     "chain": "destination",
+     "contract": "pGALAToken",
+     "caller": "User",
+     "function": "upgradeTo",
+     "parameters": {
+      "newImplementation": "address(MaliciousGalaV2)"
+     },
+     "description": "Attacker, having compromised the ProxyAdmin owner's key, calls `upgradeTo` on the pGALA token proxy, pointing it to the malicious implementation.",
+     "params": {
+      "newImplementation": "address(MaliciousGalaV2)"
+     },
+     "from": "User"
+    },
+    {
+     "step": 3,
+     "action_type": "call",
+     "chain": "destination",
+     "contract": "pGALAToken",
+     "caller": "User",
+     "function": "mint",
+     "parameters": {
+      "to": "address(0)",
+      "amount": "5000000000000000000000000000"
+     },
+     "description": "Attacker calls the new public `mint` function on the upgraded pGALA proxy, minting 5 billion tokens directly to the zero address.",
+     "params": {
+      "to": "address(0)",
+      "amount": "5000000000000000000000000000"
+     },
+     "from": "User"
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker deploys a malicious pGALA implementation contract. This contract exposes a public `mint` function without any access control or safety checks."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker, having compromised the ProxyAdmin owner's key, calls `upgradeTo` on the pGALA token proxy, pointing it to the malicious implementation."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "Attacker calls the new public `mint` function on the upgraded pGALA proxy, minting 5 billion tokens directly to the zero address."
+    }
+   ]
+  },
+  {
+   "scenario_id": "pgala_stale_message_mint",
+   "target_invariant": "timeliness_mint_deadline",
+   "vulnerability_class": "missing_check",
+   "confidence": 1.0,
+   "description": "The LegacyCustodian contract's mint function lacks a deadline or expiry check. An attacker can obtain a validly signed mint message, wait for the off-chain operation to be considered timed-out (e.g., allowing them to reclaim funds on the source chain), and then submit the stale message to the destination chain to mint unbacked tokens. The transaction succeeds because only the signature and nonce are validated, both of which remain valid indefinitely.",
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "offchain",
+     "actor": "Signer",
+     "action": "SIGN_MESSAGE",
+     "params": {
+      "data": {
+       "to": "attacker_address",
+       "amount": "1000000000000000000000",
+       "nonce": 77
+      },
+      "note": "The off-chain system intends for this message to expire in 1 hour."
+     },
+     "description": "Attacker initiates a legitimate cross-chain transfer and receives a validly signed message from the Signer. The attacker holds this message instead of submitting it.",
+     "step": 1
+    },
+    {
+     "action_id": 2,
+     "chain": "destination",
+     "actor": "Attacker",
+     "action": "ADVANCE_TIME",
+     "params": {
+      "seconds": 7200
+     },
+     "description": "Attacker waits 2 hours, far exceeding the intended 1-hour expiry. During this time, the attacker can process a refund on the source chain, claiming the transfer failed.",
+     "step": 2
+    },
+    {
+     "action_id": 3,
+     "chain": "destination",
+     "actor": "Minter",
+     "contract": "LegacyCustodian",
+     "function": "mint(address,uint256,uint64,bytes)",
+     "params": {
+      "to": "attacker_address",
+      "amount": "1000000000000000000000",
+      "nonce": 77,
+      "signature": "signature_from_action_1"
+     },
+     "description": "Attacker submits the stale signed message. The contract validates the signature and nonce but has no mechanism to check for expiry, so the mint succeeds.",
+     "step": 3
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker initiates a legitimate cross-chain transfer and receives a validly signed message from the Signer. The attacker holds this message instead of submitting it."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker waits 2 hours, far exceeding the intended 1-hour expiry. During this time, the attacker can process a refund on the source chain, claiming the transfer failed."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker submits the stale signed message. The contract validates the signature and nonce but has no mechanism to check for expiry, so the mint succeeds."
+    }
+   ],
+   "retrieved_exploits": [
+    "meterpassport_20220206"
+   ]
+  },
+  {
+   "scenario_id": "pgala_refund_race_on_uninitialized_signer",
+   "target_invariant": "timeliness_refund_after_timeout",
+   "vulnerability_class": "logic_bug",
+   "confidence": 0.9,
+   "description": "An attacker exploits an uninitialized signer address (signer == address(0)) in the destination chain's LegacyCustodian contract. By observing a user's attempt to refund a timed-out transaction, the attacker front-runs them by minting the tokens to their own address on the destination chain using the original transaction's nonce. They then relay proof of this mint back to the source chain, causing the user's refund to fail, as the bridge now considers the transfer completed. The user loses their funds permanently.",
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "source",
+     "contract": "SourceLocker",
+     "function": "lockAndBridge",
+     "parameters": {
+      "recipient": "0xUSER...",
+      "amount": "1000000000000000000000",
+      "destination_chain_id": 137
+     },
+     "description": "A legitimate user locks 1,000 GALA on the source chain to bridge to the destination chain. This action emits an event with nonce=42.",
+     "waypoint": {
+      "predicate": "source.SourceLocker.locks(42).status == PENDING && source.SourceLocker.locks(42).user == '0xUSER...'",
+      "description": "A lock is created on the source chain with a pending status."
+     },
+     "step": 1,
+     "params": {
+      "recipient": "0xUSER...",
+      "amount": "1000000000000000000000",
+      "destination_chain_id": 137
+     }
+    },
+    {
+     "action_id": 2,
+     "chain": "destination",
+     "contract": "LegacyCustodian",
+     "function": "mint",
+     "parameters": {
+      "to": "0xATTACKER...",
+      "amount": "1000000000000000000000",
+      "nonce": 42,
+      "signature": "/* a valid signature from address(0) */"
+     },
+     "description": "After the timeout expires, the attacker observes the user's refund transaction in the source chain mempool. The attacker front-runs the user by calling mint() on the destination chain, using the user's nonce but directing the funds to their own address. This is possible because the LegacyCustodian.signer is address(0).",
+     "waypoint": {
+      "predicate": "destination.pGALAToken.balanceOf('0xATTACKER...') == 1000000000000000000000 && destination.LegacyCustodian.used(42) == true",
+      "description": "Attacker successfully mints the user's pGALA to their own wallet and consumes the nonce."
+     },
+     "step": 2,
+     "params": {
+      "to": "0xATTACKER...",
+      "amount": "1000000000000000000000",
+      "nonce": 42,
+      "signature": "/* a valid signature from address(0) */"
+     }
+    },
+    {
+     "action_id": 3,
+     "chain": "relay",
+     "relay_action": "submit_message_proof",
+     "mode": "faithful",
+     "parameters": {
+      "chain_id": "destination",
+      "block_hash": "/* block hash of the mint tx */",
+      "tx_proof": "/* merkle proof of the mint tx */"
+     },
+     "description": "The attacker, acting as a relayer, faithfully relays the proof of the malicious mint transaction (for nonce 42) back to the source chain contract.",
+     "waypoint": {
+      "predicate": "source.SourceLocker.locks(42).status == COMPLETED",
+      "description": "The source chain contract marks the user's lock as completed based on the relayed proof."
+     },
+     "step": 3,
+     "params": {
+      "chain_id": "destination",
+      "block_hash": "/* block hash of the mint tx */",
+      "tx_proof": "/* merkle proof of the mint tx */"
+     }
+    },
+    {
+     "action_id": 4,
+     "chain": "source",
+     "contract": "SourceLocker",
+     "function": "refund",
+     "parameters": {
+      "lock_id": 42
+     },
+     "description": "The user's original refund transaction, which was front-run, is now executed. The call reverts because the contract's state was updated in the previous step to 'COMPLETED', failing the check 'require(lock.status != COMPLETED)'.",
+     "waypoint": {
+      "predicate": "tx.status == REVERTED && source.GALA.balanceOf('0xUSER...') < initial_balance",
+      "description": "The user's refund fails, and their funds remain locked in the source contract, resulting in a total loss of funds."
+     },
+     "step": 4,
+     "params": {
+      "lock_id": 42
+     }
+    }
+   ],
+   "retrieved_exploits": [
+    "pgala_20230120",
+    "anyswap_20210710",
+    "orbit_20240101"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "A legitimate user locks 1,000 GALA on the source chain to bridge to the destination chain. This action emits an event with nonce=42."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "After the timeout expires, the attacker observes the user's refund transaction in the source chain mempool. The attacker front-runs the user by calling mint() on the destination chain, using the user's nonce but directing the funds to their own address. This is possible because the LegacyCustodian.signer is address(0)."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "relay.message_count > 0",
+     "description": "The attacker, acting as a relayer, faithfully relays the proof of the malicious mint transaction (for nonce 42) back to the source chain contract."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "The user's original refund transaction, which was front-run, is now executed. The call reverts because the contract's state was updated in the previous step to 'COMPLETED', failing the check 'require(lock.status != COMPLETED)'."
+    }
+   ]
+  }
+ ]
 }

@@ -1,1546 +1,1688 @@
 {
-  "bridge_name": "harmony",
-  "scenarios": [
+ "bridge_name": "harmony",
+ "scenarios": [
+  {
+   "scenario_id": "harmony_multisig_compromise_unlock_01",
+   "name": "Multi-sig Key Compromise Leading to Unauthorized Vault Unlock",
+   "description": "An attacker compromises a sufficient quorum of the bridge's multi-sig signer keys. Using these keys, the attacker forges a valid transaction to directly call the `unlock` function on the source chain vault (`EthBucket`), draining the locked native assets. This action is not paired with a corresponding burn on the destination chain, so the wrapped token supply remains unchanged, rendering the wrapped tokens unbacked and violating the asset conservation invariant.",
+   "target_invariant": "total_locked_equals_total_supply",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.9,
+   "retrieved_exploits": [
+    "harmony_horizon_20220624"
+   ],
+   "actions": [
     {
-      "scenario_id": "harmony_invariant_break_001",
-      "target_invariant": "asset_conservation_total_locked_equals_minted",
-      "vulnerability_class": "signature_replay_and_insufficient_lock_check",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "SignerSet",
-          "function": "signDepositHash",
-          "params": {
-            "depositHash": "0xdeadbeefcafebabef00dbabe1234567890abcdef1234567890abcdef12345678",
-            "signerIndices": [
-              0,
-              1,
-              2
-            ],
-            "signatures": [
-              "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-              "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-              "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-            ]
-          },
-          "description": "Attacker, who controls a quorum of the SignerSet, produces a valid signature bundle for a stale depositId that was already processed and unlocked on the source chain.",
-          "step": 1
-        },
-        {
-          "chain": "harmony",
-          "contract": "WrappedToken",
-          "function": "mint",
-          "params": {
-            "to": "0xAttackerEoa00000000000000000000000000000000",
-            "amount": "1000000e18",
-            "depositId": "12345",
-            "signatures": [
-              "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-              "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-              "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-            ]
-          },
-          "relay_mode": "replay",
-          "description": "Using the replayed signatures, the attacker calls the mint function on the destination chain, causing 1,000,000 wrapped tokens to be minted without a corresponding increase in totalLocked on Ethereum.",
-          "step": 2
-        },
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "setRelayVerified",
-          "params": {
-            "depositId": "12345",
-            "verified": true
-          },
-          "relay_mode": "tampered",
-          "description": "Attacker (or a compromised relay operator) forces the manager contract to mark the stale depositId as verified, bypassing the usual off‑chain verification step required before minting.",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "gempad_20240419",
-        "meterio_20220205",
-        "metpassport_20220206"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker, who controls a quorum of the SignerSet, produces a valid signature bundle for a stale depositId that was already processed and unlocked on the source chain."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Using the replayed signatures, the attacker calls the mint function on the destination chain, causing 1,000,000 wrapped tokens to be minted without a corresponding increase in totalLocked on Ethereum."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker (or a compromised relay operator) forces the manager contract to mark the stale depositId as verified, bypassing the usual off‑chain verification step required before minting."
-        }
-      ]
+     "type": "waypoint",
+     "comment": "Initial state: The bridge is solvent with 10,000 WETH locked and a corresponding supply of 10,000 wrapped WETH. The invariant holds.",
+     "state": [
+      {
+       "chain": "source",
+       "contract": "EthBucket",
+       "predicate": "totalLocked[WETH_ADDRESS] == 10000e18"
+      },
+      {
+       "chain": "destination",
+       "contract": "WrappedToken",
+       "predicate": "totalSupply() == 10000e18"
+      }
+     ],
+     "step": 1,
+     "chain": "destination",
+     "params": {},
+     "description": "Step 1"
     },
     {
-      "scenario_id": "harmony_negative_balance_transferFrom_exploit_01",
-      "target_invariant": "asset_conservation_no_negative_balance",
-      "vulnerability_class": "logic_bug_missing_balance_check",
-      "confidence": 0.78,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "WrappedToken",
-          "function": "approve",
-          "params": {
-            "spender": "0xAttackerAddress",
-            "amount": "0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
-          },
-          "description": "Victim (EOA 0xVictimAddress) grants attacker an effectively unlimited allowance. The approve call succeeds because the token follows the standard ERC20 interface.",
-          "step": 1
-        },
-        {
-          "chain": "ethereum",
-          "contract": "WrappedToken",
-          "function": "transferFrom",
-          "params": {
-            "from": "0xVictimAddress",
-            "to": "0xAttackerAddress",
-            "amount": "0x64",
-            "note": "Attacker attempts to transfer 100 (0x64) tokens while victim only holds 10 (0xA) tokens."
-          },
-          "description": "Attacker invokes transferFrom using edge e7. The WrappedToken implementation mistakenly omits the `require(balanceOf[from] >= amount)` check (logic bug), allowing the subtraction to underflow and set victim's balance to a negative signed integer.",
-          "step": 2
-        }
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Victim (EOA 0xVictimAddress) grants attacker an effectively unlimited allowance. The approve call succeeds because the token follows the standard ERC20 interface."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker invokes transferFrom using edge e7. The WrappedToken implementation mistakenly omits the `require(balanceOf[from] >= amount)` check (logic bug), allowing the subtraction to underflow and set victim's balance to a negative signed integer."
-        }
-      ],
-      "retrieved_exploits": [
-        "meterio_20220205",
-        "metpassport_20220206"
-      ]
+     "type": "action",
+     "action_id": "A1",
+     "chain": "offchain",
+     "target": "Signers",
+     "description": "Attacker compromises 2 of the 4 private keys belonging to the multi-sig signers responsible for authorizing bridge operations.",
+     "interface": {
+      "type": "actor_action",
+      "actor": "Signers",
+      "action": "compromise_keys",
+      "params": {
+       "count": 2,
+       "total": 4
+      }
+     },
+     "step": 2,
+     "params": {}
     },
     {
-      "scenario_id": "harmony_reentrancy_unlock_exceed_locked_001",
-      "target_invariant": "asset_conservation_unlock_not_exceed_locked",
-      "vulnerability_class": "reentrancy_unchecked_external_call",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "Token",
-          "function": "approve",
-          "params": {
-            "spender": "0x<manager_address_placeholder>",
-            "amount": "100"
-          },
-          "description": "Attacker approves HorizonEthManager to transfer 100 of the underlying token.",
-          "step": 1
-        },
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "deposit",
-          "params": {
-            "token": "0x<token_address_placeholder>",
-            "from": "0x<attacker_address>",
-            "amount": "100"
-          },
-          "description": "Lock 100 tokens into EthBucket; totalLocked[token] becomes 100.",
-          "step": 2
-        },
-        {
-          "chain": "ethereum",
-          "contract": "MalRecipient",
-          "function": "receiveTokens",
-          "params": {
-            "token": "0x<token_address_placeholder>",
-            "amount": "100"
-          },
-          "description": "Malicious contract that, upon receiving the first unlock transfer, immediately calls HorizonEthManager.release again (reentrancy).",
-          "step": 3
-        },
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "release",
-          "params": {
-            "token": "0x<token_address_placeholder>",
-            "recipient": "0x<malicious_contract_address>",
-            "amount": "100"
-          },
-          "relay_mode": "faithful",
-          "description": "First unlock call; passes require(amount <= totalLocked) because totalLocked == 100. Before totalLocked is decremented, the external call to MalRecipient triggers a re‑entrant second release of the same amount.",
-          "step": 4
-        },
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "release",
-          "params": {
-            "token": "0x<token_address_placeholder>",
-            "recipient": "0x<malicious_contract_address>",
-            "amount": "100"
-          },
-          "relay_mode": "reentrancy",
-          "description": "Re‑entrant second unlock executed while totalLocked is still 100, allowing another 100 tokens to be transferred.",
-          "step": 5
-        }
-      ],
-      "state_predicates": [
-        {
-          "predicate": "totalLocked[0x<token_address_placeholder>] == 100",
-          "description": "State after first release call but before totalLocked update."
-        },
-        {
-          "predicate": "totalLocked[0x<token_address_placeholder>] == 0",
-          "description": "Final state after both releases; totalLocked is zero."
-        },
-        {
-          "predicate": "withdrawn_total[0x<token_address_placeholder>] == 200",
-          "description": "Total amount released to recipient exceeds the amount ever locked, violating the invariant."
-        }
-      ],
-      "retrieved_exploits": [
-        "gempad_20240419",
-        "orbit_20240101"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker approves HorizonEthManager to transfer 100 of the underlying token."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Lock 100 tokens into EthBucket; totalLocked[token] becomes 100."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Malicious contract that, upon receiving the first unlock transfer, immediately calls HorizonEthManager.release again (reentrancy)."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "First unlock call; passes require(amount <= totalLocked) because totalLocked == 100. Before totalLocked is decremented, the external call to MalRecipient triggers a re‑entrant second release of the same amount."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "step_5_executed",
-          "description": "Re‑entrant second unlock executed while totalLocked is still 100, allowing another 100 tokens to be transferred."
-        }
-      ]
+     "type": "action",
+     "action_id": "A2",
+     "chain": "source",
+     "target": "EthBucket",
+     "description": "Attacker uses the compromised keys to forge a valid multi-sig transaction, calling a function that executes an internal call to `unlock`, draining the vault. The `msg.sender == address(this)` check in `unlock` is satisfied because it's called internally by the multi-sig execution logic within the same contract.",
+     "interface": {
+      "type": "evm_call",
+      "contract_node_id": "EthBucket",
+      "function": "executeTransaction",
+      "from": "ATTACKER_EOA",
+      "params": {
+       "destination": "address(this)",
+       "value": 0,
+       "data": "calldata(unlock(WETH_ADDRESS, ATTACKER_EOA, 10000e18))",
+       "signatures": "FORGED_VALID_SIGNATURES"
+      }
+     },
+     "references_edge": "e4",
+     "step": 3,
+     "params": {}
     },
     {
-      "scenario_id": "harmony_mint_without_lock_001",
-      "target_invariant": "asset_conservation_mint_only_after_lock",
-      "vulnerability_class": "signature_forgery_and_relay_tampering",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "SignerSet",
-          "function": "submitSignature(bytes32 depositHash, bytes signature)",
-          "params": {
-            "depositHash": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-            "signature": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-          },
-          "description": "Attacker injects a forged signature for a non‑existent deposit hash into the signer set. The contract does not validate that the corresponding lock event exists.",
-          "mode": "faithful",
-          "state_predicates": [
-            "lockRecorded[0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef] == false"
-          ],
-          "step": 1
-        },
-        {
-          "chain": "harmony",
-          "contract": "WrappedToken",
-          "function": "mint(address to, uint256 amount, bytes32 depositId, bytes[] signatures)",
-          "params": {
-            "to": "0xAttackerAddress00000000000000000000000000000000",
-            "amount": "1000000000000000000000",
-            "depositId": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-            "signatures": [
-              "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            ]
-          },
-          "description": "Relay (tampered) forwards a mint request containing the forged signature. The WrappedToken contract only checks signature validity, which is bypassed, and mints wrapped tokens.",
-          "mode": "tampered",
-          "state_predicates": [
-            "mintedWrappedForDeposit[0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef] == 1000000000000000000000"
-          ],
-          "step": 2
-        },
-        {
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "lockRecorded(uint256 depositId)",
-          "params": {
-            "depositId": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-          },
-          "description": "Read‑only check confirming that no lock event was ever recorded for the fabricated deposit identifier.",
-          "mode": "faithful",
-          "state_predicates": [
-            "lockRecorded[0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef] == false"
-          ],
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "qubit_20220127",
-        "gempad_20240419"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker injects a forged signature for a non‑existent deposit hash into the signer set. The contract does not validate that the corresponding lock event exists."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Relay (tampered) forwards a mint request containing the forged signature. The WrappedToken contract only checks signature validity, which is bypassed, and mints wrapped tokens."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Read‑only check confirming that no lock event was ever recorded for the fabricated deposit identifier."
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_refund_total_locked_underflow_001",
-      "target_invariant": "asset_conservation_refund_preserves_total",
-      "vulnerability_class": "refund_logic_missing_state_update",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "lock",
-          "params": {
-            "token": "Token",
-            "from": "0xAttackerEOA",
-            "amount": 1000
-          },
-          "relay_mode": "faithful",
-          "waypoint": "EthBucket.totalLocked(Token) == 1000",
-          "description": "Step 1"
-        },
-        {
-          "step": 2,
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "release",
-          "params": {
-            "token": "Token",
-            "recipient": "0xAttackerEOA",
-            "amount": 1000,
-            "depositId": "0xdeadbeef01"
-          },
-          "relay_mode": "tampered",
-          "waypoint": "Token.balanceOf(0xAttackerEOA) == 1000 && EthBucket.totalLocked(Token) == 1000",
-          "description": "Step 2"
-        },
-        {
-          "step": 3,
-          "chain": "ethereum",
-          "contract": "WrappedToken",
-          "function": "mint",
-          "params": {
-            "to": "0xAttackerEOA",
-            "amount": 1000,
-            "depositId": "0xdeadbeef01",
-            "signatures": "valid_quorum_signatures_from_SignerSet"
-          },
-          "relay_mode": "faithful",
-          "waypoint": "WrappedToken.balanceOf(0xAttackerEOA) == 1000",
-          "description": "Step 3"
-        },
-        {
-          "step": 4,
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "release",
-          "params": {
-            "token": "Token",
-            "recipient": "0xAttackerEOA",
-            "amount": 1000,
-            "depositId": "0xdeadbeef01"
-          },
-          "relay_mode": "replay",
-          "waypoint": "Token.balanceOf(0xAttackerEOA) == 2000 && EthBucket.totalLocked(Token) == 1000",
-          "description": "Step 4"
-        }
-      ],
-      "retrieved_exploits": [
-        "thorchain_20210629",
-        "gempad_20240419"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Step 2"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Step 3"
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Step 4"
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_manager_upgrade_bypass_001",
-      "target_invariant": "authorization_only_manager_can_unlock",
-      "vulnerability_class": "governance_upgrade_backdoor",
-      "confidence": 0.78,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "setManager(address newManager)",
-          "params": {
-            "newManager": "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa"
-          },
-          "mode": "faithful",
-          "waypoint": "manager == 0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa",
-          "step": 1,
-          "description": "Step 1"
-        },
-        {
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "release(address token, address recipient, uint256 amount)",
-          "params": {
-            "token": "0xTokenAddressPlaceholder",
-            "recipient": "0xAttackerEOAPlaceholder",
-            "amount": "1000000000000000000"
-          },
-          "mode": "faithful",
-          "waypoint": "EthBucket.totalLocked(0xTokenAddressPlaceholder) < previous_totalLocked && balanceOf(0xAttackerEOAPlaceholder, 0xTokenAddressPlaceholder) >= 1e18",
-          "step": 2,
-          "description": "Step 2"
-        }
-      ],
-      "retrieved_exploits": [
-        "ronin_20220323",
-        "polynetwork_20210810",
-        "gempad_20240419"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Step 2"
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_sig_replay_mint_2024_01",
-      "target_invariant": "authorization_mint_requires_valid_signature",
-      "vulnerability_class": "signature_forgery_replay",
-      "confidence": 0.78,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "deposit(address token, address from, uint256 amount)",
-          "params": {
-            "token": "0x<token_address_placeholder>",
-            "from": "0x<attacker_eoa>",
-            "amount": "1 ether"
-          },
-          "description": "Create a legitimate deposit to generate a valid depositHash and obtain the quorum of off‑chain signatures.",
-          "waypoint": "SignerSet.quorumReached(depositHash) == true",
-          "step": 1
-        },
-        {
-          "chain": "relay",
-          "contract": "HarmonyRelay",
-          "function": "relayMessage(bytes payload)",
-          "params": {
-            "payload": {
-              "depositHash": "<legit_deposit_hash>",
-              "signatures": "<captured_quorum_signatures>",
-              "amount": "1000 ether",
-              "recipient": "0x<attacker_eoa>"
-            }
-          },
-          "relay_mode": "tampered",
-          "description": "Intercept the off‑chain relay and replace the amount field with a large value while keeping the original signatures.",
-          "waypoint": "relayMessage.modified == true && relayMessage.payload.amount == 1000 ether",
-          "step": 2
-        },
-        {
-          "chain": "harmony",
-          "contract": "WrappedToken",
-          "function": "mint(address to, uint256 amount, bytes32 depositHash, bytes[] signatures)",
-          "params": {
-            "to": "0x<attacker_eoa>",
-            "amount": "1000 ether",
-            "depositHash": "<legit_deposit_hash>",
-            "signatures": "<captured_quorum_signatures>"
-          },
-          "description": "Call the mint function with the tampered payload; the contract only checks isValidSignature(depositHash, signatures) which returns true, allowing arbitrary mint.",
-          "waypoint": "isValidSignature(<legit_deposit_hash>, <captured_quorum_signatures>) == true && WrappedToken.totalSupply() >= 1000 ether",
-          "step": 3
-        },
-        {
-          "chain": "harmony",
-          "contract": "WrappedToken",
-          "function": "transfer(address to, uint256 amount)",
-          "params": {
-            "to": "0x<attacker_eoa>",
-            "amount": "1000 ether"
-          },
-          "description": "Move the freshly minted wrapped tokens to the attacker’s address.",
-          "waypoint": "balanceOf[0x<attacker_eoa>] >= 1000 ether",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "chainswap_20210711",
-        "wormhole_20220202"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Create a legitimate deposit to generate a valid depositHash and obtain the quorum of off‑chain signatures."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "relay.message_count > 0",
-          "description": "Intercept the off‑chain relay and replace the amount field with a large value while keeping the original signatures."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Call the mint function with the tampered payload; the contract only checks isValidSignature(depositHash, signatures) which returns true, allowing arbitrary mint."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Move the freshly minted wrapped tokens to the attacker’s address."
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_release_without_valid_relay_001",
-      "target_invariant": "authorization_release_requires_relay_verified",
-      "vulnerability_class": "relay_verification_bypass",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "setManager(address newManager)",
-          "params": {
-            "newManager": "0xAttackerEOA00000000000000000000000000000001"
-          },
-          "mode": "tampered",
-          "description": "Attacker exploits missing access control on manager update to become the authorized manager.",
-          "waypoint": "manager == 0xAttackerEOA00000000000000000000000000000001",
-          "step": 1
-        },
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "relayVerify(uint256 depositId, bytes[] signatures)",
-          "params": {
-            "depositId": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-            "signatures": [
-              "0xdeadbeef... (forged signature 1)",
-              "0xdeadbeef... (forged signature 2)",
-              "0xdeadbeef... (forged signature 3)"
-            ]
-          },
-          "mode": "tampered",
-          "description": "Attacker submits a fabricated quorum of signatures; the contract fails to validate them due to a bug, marking the relay as verified.",
-          "waypoint": "relayVerified[0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef] == true",
-          "step": 2
-        },
-        {
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "release(address token, address recipient, uint256 amount)",
-          "params": {
-            "token": "0xTokenAddressPlaceholder000000000000000000000000",
-            "recipient": "0xAttackerEOA00000000000000000000000000000001",
-            "amount": "1000000000000000000000"
-          },
-          "mode": "faithful",
-          "description": "As the now‑authorized manager, attacker calls release. The contract checks only `msg.sender == manager` and `relayVerified[depositId]` (which is true from step 2), allowing an unlock of tokens that were never locked.",
-          "waypoint": "balanceOf[0xAttackerEOA00000000000000000000000000000001] >= 1000000000000000000000",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "nomad_20220801",
-        "polynetwork_20210810"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker exploits missing access control on manager update to become the authorized manager."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker submits a fabricated quorum of signatures; the contract fails to validate them due to a bug, marking the relay as verified."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "As the now‑authorized manager, attacker calls release. The contract checks only `msg.sender == manager` and `relayVerified[depositId]` (which is true from step 2), allowing an unlock of tokens that were never locked."
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_unchecked_transfer_underflow_001",
-      "target_invariant": "authorization_transfer_requires_sufficient_balance",
-      "vulnerability_class": "unchecked_arithmetic",
-      "confidence": 0.92,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "ethereum",
-          "contract": "WrappedToken",
-          "function": "transfer(address,uint256)",
-          "params": {
-            "to": "0x00000000000000000000000000000000VictimAddr",
-            "amount": "1000000000000000000000000000000000000"
-          },
-          "description": "Attacker with zero WrappedToken balance calls transfer with an amount far larger than its balance, exploiting unchecked subtraction that underflows.",
-          "waypoint": "WrappedToken.balanceOf[0xAttackerAddress] == 0"
-        },
-        {
-          "step": 2,
-          "chain": "ethereum",
-          "contract": "WrappedToken",
-          "function": "balanceOf(address)",
-          "params": {
-            "account": "0xAttackerAddress"
-          },
-          "description": "Read post‑transfer balance to show that the attacker’s balance wrapped around (underflow) and is now a huge value despite having started at zero.",
-          "waypoint": "WrappedToken.balanceOf[0xAttackerAddress] < 1000000000000000000000000000000000000 && WrappedToken.balanceOf[0xVictimAddr] == 1000000000000000000000000000000000000"
-        }
-      ],
-      "retrieved_exploits": [
-        "metpassport_20220206",
-        "meterio_20220205"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker with zero WrappedToken balance calls transfer with an amount far larger than its balance, exploiting unchecked subtraction that underflows."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Read post‑transfer balance to show that the attacker’s balance wrapped around (underflow) and is now a huge value despite having started at zero."
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_transferFrom_allowance_bypass_001",
-      "target_invariant": "authorization_transferfrom_requires_allowance",
-      "vulnerability_class": "storage_collision_allowance_overwrite",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "release",
-          "params": {
-            "token": "WrappedToken",
-            "recipient": "0xVictimAddress",
-            "amount": 1000
-          },
-          "description": "Manager (authorized) releases 1,000 wrapped tokens to the victim, creating a positive balance for the victim.",
-          "state_predicate": "balanceOf[0xVictimAddress] >= 1000",
-          "step": 1
-        },
-        {
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "deposit",
-          "params": {
-            "token": "WrappedToken",
-            "from": "0xAttackerAddress",
-            "amount": 1
-          },
-          "description": "Attacker calls the deposit function. Due to a storage‑layout collision between `totalLocked` and the ERC‑20 `allowance` mapping, the write overwrites `allowance[0xVictimAddress][0xAttackerAddress]` with a large value.",
-          "state_predicate": "allowance[0xVictimAddress][0xAttackerAddress] >= 1000",
-          "step": 2
-        },
-        {
-          "chain": "ethereum",
-          "contract": "WrappedToken",
-          "function": "transferFrom",
-          "params": {
-            "from": "0xVictimAddress",
-            "to": "0xAttackerAddress",
-            "amount": 1000
-          },
-          "description": "Attacker invokes `transferFrom` using the inflated allowance to move the victim's 1,000 wrapped tokens to the attacker.",
-          "state_predicate": "balanceOf[0xAttackerAddress] >= 1000 && allowance[0xVictimAddress][0xAttackerAddress] >= 1000",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "lifinance_20220320",
-        "socket_20240116"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Manager (authorized) releases 1,000 wrapped tokens to the victim, creating a positive balance for the victim."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker calls the deposit function. Due to a storage‑layout collision between `totalLocked` and the ERC‑20 `allowance` mapping, the write overwrites `allowance[0xVictimAddress][0xAttackerAddress]` with a large value."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker invokes `transferFrom` using the inflated allowance to move the victim's 1,000 wrapped tokens to the attacker."
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_nonce_replay_001",
-      "target_invariant": "uniqueness_nonce_processed_once",
-      "vulnerability_class": "nonce_replay",
-      "confidence": 0.85,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "deposit(address token, address from, uint256 amount)",
-          "params": {
-            "token": "0xTokenAddr0000000000000000000000000000000000",
-            "from": "0xAttacker00000000000000000000000000000000",
-            "amount": "1000"
-          },
-          "description": "Attacker locks 1000 Token in the Ethereum bucket, emitting Deposit event with nonce N=42.",
-          "state_predicate": "EthBucket.totalLocked[0xTokenAddr0000000000000000000000000000000000] >= 1000 && processedNonce[42] == false",
-          "step": 1
-        },
-        {
-          "chain": "harmony",
-          "contract": "HorizonEthManager",
-          "function": "processDeposit(uint256 nonce, address token, address to, uint256 amount, bytes[] signatures)",
-          "params": {
-            "nonce": "42",
-            "token": "0xTokenAddr0000000000000000000000000000000000",
-            "to": "0xAttacker00000000000000000000000000000000",
-            "amount": "1000",
-            "signatures": "[0xsig1,0xsig2,0xsig3]"
-          },
-          "relay_mode": "faithful",
-          "description": "First legitimate processing of the deposit proof (relay delivers a faithful, correctly signed message). The manager mints 1000 WrappedToken to the attacker and marks processedNonce[42] = true.",
-          "state_predicate": "processedNonce[42] == true && WrappedToken.balanceOf(0xAttacker00000000000000000000000000000000) == 1000",
-          "step": 2
-        },
-        {
-          "chain": "harmony",
-          "contract": "HorizonEthManager",
-          "function": "processDeposit(uint256 nonce, address token, address to, uint256 amount, bytes[] signatures)",
-          "params": {
-            "nonce": "42",
-            "token": "0xTokenAddr0000000000000000000000000000000000",
-            "to": "0xAttacker00000000000000000000000000000000",
-            "amount": "1000",
-            "signatures": "[0xsig1,0xsig2,0xsig3]"
-          },
-          "relay_mode": "replay",
-          "description": "Attacker re‑broadcasts the same deposit proof via a tampered relay (replay mode). The manager fails to re‑check the nonce uniqueness and mints another 1000 WrappedToken.",
-          "state_predicate": "WrappedToken.balanceOf(0xAttacker00000000000000000000000000000000) == 2000 && processedNonce[42] == true && !processedNonce[42] /* invariant violated */",
-          "step": 3
-        }
-      ],
-      "retrieved_exploits": [
-        "gempad_20240419",
-        "qubit_20220127"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 1000 Token in the Ethereum bucket, emitting Deposit event with nonce N=42."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "First legitimate processing of the deposit proof (relay delivers a faithful, correctly signed message). The manager mints 1000 WrappedToken to the attacker and marks processedNonce[42] = true."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Attacker re‑broadcasts the same deposit proof via a tampered relay (replay mode). The manager fails to re‑check the nonce uniqueness and mints another 1000 WrappedToken."
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_uniqueness_depositid_replay_01",
-      "target_invariant": "uniqueness_depositid_unique",
-      "vulnerability_class": "replay_mint",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "deposit",
-          "params": {
-            "token": "0xTokenAddressPlaceholder",
-            "from": "0xAttackerAddress",
-            "amount": "1000000000000000000"
-          },
-          "mode": "faithful",
-          "state_predicate": "totalLocked[0xTokenAddressPlaceholder] >= 1000000000000000000",
-          "description": "Step 1"
-        },
-        {
-          "step": 2,
-          "chain": "ethereum",
-          "contract": "SignerSet",
-          "function": "signDeposit",
-          "params": {
-            "depositId": "0xDeadBeef1234",
-            "depositHash": "0xHashOfDeposit"
-          },
-          "mode": "faithful",
-          "state_predicate": "isValidSignature(0xHashOfDeposit, signatures) == true",
-          "description": "Step 2"
-        },
-        {
-          "step": 3,
-          "chain": "harmony",
-          "contract": "WrappedToken",
-          "function": "mint",
-          "params": {
-            "to": "0xAttackerAddress",
-            "amount": "1000000000000000000",
-            "depositId": "0xDeadBeef1234",
-            "signatures": "0xValidSignatures"
-          },
-          "mode": "faithful",
-          "state_predicate": "minted[0xDeadBeef1234] == true",
-          "description": "Step 3"
-        },
-        {
-          "step": 4,
-          "chain": "harmony",
-          "contract": "WrappedToken",
-          "function": "mint",
-          "params": {
-            "to": "0xAttackerAddress",
-            "amount": "1000000000000000000",
-            "depositId": "0xDeadBeef1234",
-            "signatures": "0xValidSignatures"
-          },
-          "mode": "replay",
-          "state_predicate": "minted[0xDeadBeef1234] == true && totalSupply >= 2000000000000000000",
-          "description": "Step 4"
-        }
-      ],
-      "retrieved_exploits": [
-        "qubit_20220127",
-        "gempad_20240419"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Step 2"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Step 3"
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Step 4"
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_double_release_2024_09",
-      "target_invariant": "uniqueness_release_processed_once",
-      "vulnerability_class": "relay_replay_without_release_flag",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "deposit",
-          "params": {
-            "token": "0xToken",
-            "from": "0xAttacker",
-            "amount": "1000"
-          },
-          "description": "Attacker locks 1000 tokens, creating deposit identifier D.",
-          "state_predicate": "totalLocked[0xToken] >= 1000",
-          "step": 1
-        },
-        {
-          "chain": "harmony",
-          "contract": "HorizonEthManager",
-          "function": "relayVerify",
-          "params": {
-            "depositId": "0xD",
-            "signature": "0xFakeSig"
-          },
-          "mode": "tampered",
-          "description": "Attacker submits a tampered relay message that incorrectly marks the deposit as verified.",
-          "state_predicate": "relayVerified[0xD] == true",
-          "step": 2
-        },
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "release",
-          "params": {
-            "depositId": "0xD",
-            "token": "0xToken",
-            "recipient": "0xAttacker",
-            "amount": "1000"
-          },
-          "description": "First release call; manager invokes EthBucket.release, unlocking tokens to attacker.",
-          "state_predicate": "released[0xD] == true && balanceOf[0xAttacker] >= 1000",
-          "step": 3
-        },
-        {
-          "chain": "harmony",
-          "contract": "HorizonEthManager",
-          "function": "relayVerify",
-          "params": {
-            "depositId": "0xD",
-            "signature": "0xFakeSig"
-          },
-          "mode": "replay",
-          "description": "Attacker replays the same relay verification, resetting relayVerified flag for D.",
-          "state_predicate": "relayVerified[0xD] == true",
-          "step": 4
-        },
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "release",
-          "params": {
-            "depositId": "0xD",
-            "token": "0xToken",
-            "recipient": "0xAttacker",
-            "amount": "1000"
-          },
-          "description": "Second release call; due to missing uniqueness guard, tokens are unlocked again, violating the invariant.",
-          "state_predicate": "balanceOf[0xAttacker] >= 2000",
-          "step": 5
-        }
-      ],
-      "retrieved_exploits": [
-        "gempad_20240419",
-        "wormhole_xscope"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 1000 tokens, creating deposit identifier D."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Attacker submits a tampered relay message that incorrectly marks the deposit as verified."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "First release call; manager invokes EthBucket.release, unlocking tokens to attacker."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker replays the same relay verification, resetting relayVerified flag for D."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "step_5_executed",
-          "description": "Second release call; due to missing uniqueness guard, tokens are unlocked again, violating the invariant."
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_replay_mint_uniqueness_break_001",
-      "target_invariant": "uniqueness_mint_unique_per_deposit",
-      "vulnerability_class": "replay_attack_signature_reuse",
-      "confidence": 0.93,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "deposit(address token, address from, uint256 amount)",
-          "params": {
-            "token": "0x<token_address_placeholder>",
-            "from": "0x<attacker_eoa>",
-            "amount": "1000000000000000000"
-          },
-          "relay_mode": "faithful",
-          "waypoint": "lockRecorded[0x<depositHash_H>] == true",
-          "step": 1,
-          "description": "Step 1"
-        },
-        {
-          "chain": "harmony",
-          "contract": "WrappedToken",
-          "function": "mint(address to, uint256 amount)",
-          "params": {
-            "to": "0x<attacker_eoa>",
-            "amount": "1000000000000000000"
-          },
-          "relay_mode": "faithful",
-          "waypoint": "mintedAmount[0x<depositHash_H>] == 1000000000000000000",
-          "step": 2,
-          "description": "Step 2"
-        },
-        {
-          "chain": "harmony",
-          "contract": "WrappedToken",
-          "function": "mint(address to, uint256 amount)",
-          "params": {
-            "to": "0x<attacker_eoa>",
-            "amount": "1000000000000000000"
-          },
-          "relay_mode": "replay",
-          "waypoint": "mintedAmount[0x<depositHash_H>] == 2000000000000000000",
-          "step": 3,
-          "description": "Step 3"
-        }
-      ],
-      "retrieved_exploits": [
-        "qubit_20220127",
-        "meterio_20220205",
-        "metpassport_20220206"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Step 2"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Step 3"
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_timeliness_refund_pre_timeout_01",
-      "target_invariant": "timeliness_refund_after_timeout",
-      "vulnerability_class": "relay_timestamp_manipulation",
-      "confidence": 0.85,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "deposit(address token, uint256 amount)",
-          "params": {
-            "token": "0x<token_address_placeholder>",
-            "amount": "1000"
-          },
-          "mode": "faithful",
-          "waypoint": "lockTimestamp[1] == block.timestamp",
-          "step": 1,
-          "description": "Step 1"
-        },
-        {
-          "chain": "ethereum",
-          "contract": "SignerSet",
-          "function": "relayVerifyAndExecute(bytes payload)",
-          "params": {
-            "payload": {
-              "action": "refund",
-              "depositId": 1,
-              "fakeCurrentTime": "lockTimestamp[1] + TIMEOUT - 1",
-              "signatures": "valid_manager_quorum_signatures"
-            }
-          },
-          "mode": "tampered",
-          "waypoint": "block.timestamp < lockTimestamp[1] + TIMEOUT && refundExecuted[1] == true",
-          "step": 2,
-          "description": "Step 2"
-        },
-        {
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "unlock(address token, address recipient, uint256 amount)",
-          "params": {
-            "token": "0x<token_address_placeholder>",
-            "recipient": "0x<attacker_address>",
-            "amount": "1000"
-          },
-          "mode": "faithful",
-          "waypoint": "balanceOf[0x<attacker_address>] == 1000 && totalLocked[0x<token_address_placeholder>] == totalLockedBefore - 1000",
-          "step": 3,
-          "description": "Step 3"
-        }
-      ],
-      "retrieved_exploits": [
-        "thorchain_20210628",
-        "thorchain_20210629"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Step 2"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Step 3"
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_timeliness_mint_after_timeout_001",
-      "target_invariant": "timeliness_cannot_mint_after_timeout",
-      "vulnerability_class": "timeliness_logic_bug",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "lock(address token, uint256 amount)",
-          "params": {
-            "token": "0x<token_address_placeholder>",
-            "amount": "1000e18"
-          },
-          "description": "Depositor (attacker) locks 1000 tokens; manager records lockTimestamp[depositId] = block.timestamp.",
-          "step": 1
-        },
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "recordLock(uint256 depositId, bytes calldata proof)",
-          "params": {
-            "depositId": "1",
-            "proof": "0x<valid_proof_placeholder>"
-          },
-          "description": "Manager emits event that off‑chain relayers will consume. State predicate: lockTimestamp[1] == T0.",
-          "step": 2
-        },
-        {
-          "chain": "ethereum",
-          "contract": "Relay",
-          "function": "submitMint(bytes calldata depositProof)",
-          "params": {
-            "depositProof": "0x<proof_of_depositId_1>"
-          },
-          "relay_mode": "tampered",
-          "description": "After TIMEOUT has elapsed (block.timestamp > T0 + TIMEOUT), attacker or compromised signer submits the same deposit proof to the destination side. No timestamp check in WrappedToken.mint, so mint proceeds.",
-          "step": 3
-        },
-        {
-          "chain": "ethereum",
-          "contract": "WrappedToken",
-          "function": "mint(address to, uint256 amount)",
-          "params": {
-            "to": "0x<attacker_address>",
-            "amount": "1000e18"
-          },
-          "description": "Wrapped tokens are minted despite the deposit being timed‑out. State predicate: block.timestamp > lockTimestamp[1] + TIMEOUT && WrappedToken.totalSupply increased by 1000e18.",
-          "step": 4
-        },
-        {
-          "chain": "ethereum",
-          "contract": "WrappedToken",
-          "function": "transfer(address to, uint256 amount)",
-          "params": {
-            "to": "0x<attacker_address>",
-            "amount": "1000e18"
-          },
-          "description": "Attacker moves minted tokens to own wallet, completing profit extraction.",
-          "step": 5
-        }
-      ],
-      "retrieved_exploits": [
-        "gempad_20240419",
-        "qubit_20220127"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Depositor (attacker) locks 1000 tokens; manager records lockTimestamp[depositId] = block.timestamp."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Manager emits event that off‑chain relayers will consume. State predicate: lockTimestamp[1] == T0."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "After TIMEOUT has elapsed (block.timestamp > T0 + TIMEOUT), attacker or compromised signer submits the same deposit proof to the destination side. No timestamp check in WrappedToken.mint, so mint proceeds."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Wrapped tokens are minted despite the deposit being timed‑out. State predicate: block.timestamp > lockTimestamp[1] + TIMEOUT && WrappedToken.totalSupply increased by 1000e18."
-        },
-        {
-          "waypoint_id": "w5",
-          "after_step": 5,
-          "predicate": "step_5_executed",
-          "description": "Attacker moves minted tokens to own wallet, completing profit extraction."
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_timeliness_manager_early_release_001",
-      "target_invariant": "timeliness_manager_can_force_release_after_timeout",
-      "vulnerability_class": "logic_time_manipulation",
-      "confidence": 0.87,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "SignerSet",
-          "function": "submitRelay(bytes calldata data)",
-          "params": {
-            "depositId": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-            "lockTimestamp": 0,
-            "signature": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-          },
-          "relay_mode": "tampered",
-          "waypoint": "lockTimestamp[0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef] == 0",
-          "step": 1,
-          "description": "Step 1"
-        },
-        {
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "setManager(address newManager)",
-          "params": {
-            "newManager": "0x1111111111111111111111111111111111111111"
-          },
-          "relay_mode": "faithful",
-          "waypoint": "manager == 0x1111111111111111111111111111111111111111",
-          "step": 2,
-          "description": "Step 2"
-        },
-        {
-          "chain": "ethereum",
-          "contract": "HorizonEthManager",
-          "function": "forceRelease(uint256 depositId, address token, address recipient, uint256 amount)",
-          "params": {
-            "depositId": "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-            "token": "0x<token_address_placeholder>",
-            "recipient": "0x1111111111111111111111111111111111111111",
-            "amount": "1000000000000000000000"
-          },
-          "relay_mode": "faithful",
-          "waypoint": "totalLocked[0x<token_address_placeholder>] >= 1000000000000000000000 && block.timestamp < lockTimestamp[0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef] + TIMEOUT",
-          "step": 3,
-          "description": "Step 3"
-        }
-      ],
-      "retrieved_exploits": [
-        "thorchain_20210629",
-        "polynetwork_20210810"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Step 2"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Step 3"
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_timeliness_nonce_replay_001",
-      "target_invariant": "timeliness_prevent_replay_after_timeout",
-      "vulnerability_class": "nonce_reset_on_refund",
-      "confidence": 0.86,
-      "actions": [
-        {
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "deposit",
-          "params": {
-            "token": "0xTokenAddr0000000000000000000000000000000000",
-            "from": "0xAttacker00000000000000000000000000000000",
-            "amount": "100"
-          },
-          "description": "Attacker locks 100 tokens; contract creates depositId 0xdeadbeef and nonce 1, sets lockTimestamp[0xdeadbeef] = block.timestamp.",
-          "state_predicate": "totalLocked[0xTokenAddr0000000000000000000000000000000000] == 100 && lockTimestamp[0xdeadbeef] == block.timestamp",
-          "step": 1
-        },
-        {
-          "chain": "harmony",
-          "contract": "HorizonEthManager",
-          "function": "processDeposit",
-          "params": {
-            "depositId": "0xdeadbeef",
-            "nonce": "1",
-            "amount": "100",
-            "recipient": "0xAttacker00000000000000000000000000000000"
-          },
-          "relay_mode": "faithful",
-          "description": "Off‑chain relay forwards the lock proof; manager verifies signatures, calls WrappedToken.mint, and sets processedNonce[1] = true.",
-          "state_predicate": "processedNonce[1] == true && mintedWrappedForDeposit[0xdeadbeef] == 100",
-          "step": 2
-        },
-        {
-          "chain": "harmony",
-          "contract": "HorizonEthManager",
-          "function": "refundDeposit",
-          "params": {
-            "depositId": "0xdeadbeef",
-            "nonce": "1"
-          },
-          "description": "After TIMEOUT passes, attacker (or anyone) triggers a refund. The buggy implementation incorrectly clears processedNonce[1] = false while returning the original tokens.",
-          "state_predicate": "processedNonce[1] == false && totalLocked[0xTokenAddr0000000000000000000000000000000000] == 0",
-          "step": 3
-        },
-        {
-          "chain": "harmony",
-          "contract": "HorizonEthManager",
-          "function": "processDeposit",
-          "params": {
-            "depositId": "0xdeadbeef",
-            "nonce": "1",
-            "amount": "100",
-            "recipient": "0xAttacker00000000000000000000000000000000"
-          },
-          "relay_mode": "replay",
-          "description": "Attacker re‑submits the same signed deposit proof (replay attack). Because processedNonce[1] was cleared, the manager mints another 100 WrappedTokens.",
-          "state_predicate": "mintedWrappedForDeposit[0xdeadbeef] == 200 && balanceOf[0xAttacker00000000000000000000000000000000] == 200",
-          "step": 4
-        }
-      ],
-      "retrieved_exploits": [
-        "pnetwork_20210919",
-        "gempad_20240419"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Attacker locks 100 tokens; contract creates depositId 0xdeadbeef and nonce 1, sets lockTimestamp[0xdeadbeef] = block.timestamp."
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Off‑chain relay forwards the lock proof; manager verifies signatures, calls WrappedToken.mint, and sets processedNonce[1] = true."
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "After TIMEOUT passes, attacker (or anyone) triggers a refund. The buggy implementation incorrectly clears processedNonce[1] = false while returning the original tokens."
-        },
-        {
-          "waypoint_id": "w4",
-          "after_step": 4,
-          "predicate": "step_4_executed",
-          "description": "Attacker re‑submits the same signed deposit proof (replay attack). Because processedNonce[1] was cleared, the manager mints another 100 WrappedTokens."
-        }
-      ]
-    },
-    {
-      "scenario_id": "harmony_timeliness_unlock_tampered_relay_001",
-      "target_invariant": "timeliness_unlock_cannot_exceed_timeout_window",
-      "vulnerability_class": "relay_tampering_timestamp_manipulation",
-      "confidence": 0.93,
-      "actions": [
-        {
-          "step": 1,
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "deposit(address token, uint256 amount)",
-          "params": {
-            "token": "Token",
-            "amount": 1000000000000000000
-          },
-          "mode": "faithful",
-          "waypoint_predicate": "lockTimestamp[depositId] == block.timestamp && totalLocked[Token] >= 1000000000000000000",
-          "description": "Step 1"
-        },
-        {
-          "step": 2,
-          "chain": "ethereum",
-          "contract": "SignerSet",
-          "function": "submitRelay(uint256 depositId, uint256 fakeTimestamp, bool verified, bytes signatures)",
-          "params": {
-            "depositId": "depositId",
-            "fakeTimestamp": "block.timestamp - TIMEOUT - 1",
-            "verified": true,
-            "signatures": "0xdeadbeef... (forged quorum signatures)"
-          },
-          "mode": "tampered",
-          "waypoint_predicate": "lockTimestamp[depositId] == block.timestamp - TIMEOUT - 1 && relayVerified[depositId] == true",
-          "description": "Step 2"
-        },
-        {
-          "step": 3,
-          "chain": "ethereum",
-          "contract": "EthBucket",
-          "function": "release(address token, address recipient, uint256 amount)",
-          "params": {
-            "token": "Token",
-            "recipient": "0xAttackerAddress1234567890abcdef1234567890abcdef",
-            "amount": 1000000000000000000
-          },
-          "mode": "faithful",
-          "waypoint_predicate": "block.timestamp < lockTimestamp[depositId] + TIMEOUT == false && msg.sender != manager && totalLocked[Token] >= amount",
-          "description": "Step 3"
-        }
-      ],
-      "retrieved_exploits": [
-        "polynetwork_20210810",
-        "gempad_20240419"
-      ],
-      "waypoints": [
-        {
-          "waypoint_id": "w1",
-          "after_step": 1,
-          "predicate": "step_1_executed",
-          "description": "Step 1"
-        },
-        {
-          "waypoint_id": "w2",
-          "after_step": 2,
-          "predicate": "step_2_executed",
-          "description": "Step 2"
-        },
-        {
-          "waypoint_id": "w3",
-          "after_step": 3,
-          "predicate": "step_3_executed",
-          "description": "Step 3"
-        }
-      ]
+     "type": "waypoint",
+     "comment": "Final state: The vault's locked WETH balance is now 0, but the wrapped token supply on the destination chain is still 10,000. The invariant is violated.",
+     "state": [
+      {
+       "chain": "source",
+       "contract": "EthBucket",
+       "predicate": "totalLocked[WETH_ADDRESS] == 0"
+      },
+      {
+       "chain": "destination",
+       "contract": "WrappedToken",
+       "predicate": "totalSupply() == 10000e18"
+      }
+     ],
+     "step": 4,
+     "chain": "destination",
+     "params": {},
+     "description": "Step 4"
     }
-  ]
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Step 1"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker compromises 2 of the 4 private keys belonging to the multi-sig signers responsible for authorizing bridge operations."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker uses the compromised keys to forge a valid multi-sig transaction, calling a function that executes an internal call to `unlock`, draining the vault. The `msg.sender == address(this)` check in `unlock` is satisfied because it's called internally by the multi-sig execution logic within the same contract."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Step 4"
+    }
+   ]
+  },
+  {
+   "scenario_id": "harmony_key_compromise_arbitrary_call_01",
+   "target_invariant": "vault_cannot_be_overdrawn",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.9,
+   "description": "An attacker compromises a quorum of the multi-sig keys controlling the Manager contract. Instead of using the bridge's intended 'release' function, the attacker uses the Manager's generic execution capability to call 'transferFrom' directly on the token contract. This drains the EthBucket's underlying assets without updating its internal 'totalLocked' accounting, leading to insolvency.",
+   "actions": [
+    {
+     "action_id": 1,
+     "action_type": "setup",
+     "chain": "source",
+     "description": "Prerequisite: The Manager contract, controlled by a multi-sig of Signers, has been granted a large (or unlimited) ERC20 allowance from the EthBucket contract for the target token. The vault is funded.",
+     "waypoint_before": "ERC20(token).allowance(EthBucket.address, Manager.address) > 0 && EthBucket.totalLocked[token] > 0",
+     "waypoint_after": "ERC20(token).allowance(EthBucket.address, Manager.address) >= 100000e18 && EthBucket.totalLocked[token] == 100000e18 && ERC20(token).balanceOf(EthBucket.address) == 100000e18",
+     "step": 1,
+     "params": {}
+    },
+    {
+     "action_id": 2,
+     "action_type": "call",
+     "chain": "source",
+     "target": "Manager",
+     "function": "executeTransaction(address,uint256,bytes,bytes)",
+     "parameters": {
+      "to": "address(ERC20)",
+      "value": "0",
+      "data": "calldata(transferFrom(address(EthBucket), address(attacker), 100000e18))",
+      "signatures": "bytes(VALID_SIGNATURES_FROM_COMPROMISED_KEYS)"
+     },
+     "description": "Attacker, having compromised a quorum of Signer keys, crafts and signs a transaction for the Manager contract. This transaction makes an arbitrary call to the underlying token contract, instructing it to transfer funds from the EthBucket directly to the attacker, using the Manager's pre-approved allowance.",
+     "waypoint_before": "EthBucket.totalLocked[token] == 100000e18 && ERC20(token).balanceOf(EthBucket.address) == 100000e18",
+     "waypoint_after": "EthBucket.totalLocked[token] == 100000e18 && ERC20(token).balanceOf(EthBucket.address) == 0",
+     "step": 2,
+     "params": {
+      "to": "address(ERC20)",
+      "value": "0",
+      "data": "calldata(transferFrom(address(EthBucket), address(attacker), 100000e18))",
+      "signatures": "bytes(VALID_SIGNATURES_FROM_COMPROMISED_KEYS)"
+     }
+    }
+   ],
+   "expected_outcome": {
+    "violated_invariant": "vault_cannot_be_overdrawn",
+    "final_state": "The EthBucket contract's actual token balance is now zero, but its internal 'totalLocked' state still believes it holds 100,000 tokens. The predicate 'ERC20(token).balanceOf(EthBucket.address) >= EthBucket.totalLocked[token]' is now false (0 >= 100000e18), and the vault is insolvent."
+   },
+   "retrieved_exploits": [
+    "harmony_horizon_20220624",
+    "ronin_20220323"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Prerequisite: The Manager contract, controlled by a multi-sig of Signers, has been granted a large (or unlimited) ERC20 allowance from the EthBucket contract for the target token. The vault is funded."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker, having compromised a quorum of Signer keys, crafts and signs a transaction for the Manager contract. This transaction makes an arbitrary call to the underlying token contract, instructing it to transfer funds from the EthBucket directly to the attacker, using the Manager's pre-approved allowance."
+    }
+   ]
+  },
+  {
+   "scenario_id": "harmony_unlock_underflow_01",
+   "target_invariant": "unlock_does_not_exceed_locked_amount",
+   "vulnerability_class": "logic_bug",
+   "confidence": 0.9,
+   "description": "An attacker with control over a quorum of multisig signers calls a privileged `unlock` function that lacks the critical `totalLocked` check present in the public-facing `release` function. By requesting an amount greater than the tracked locked value for a token, the attacker triggers an integer underflow in the `totalLocked` accounting variable (on Solidity <0.8.0) while successfully withdrawing funds that were not legitimately backed by a deposit, thus breaking asset conservation.",
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "source",
+     "contract": "EthBucket",
+     "function": "lock",
+     "parameters": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "10000000000000000000"
+     },
+     "description": "A legitimate user or the attacker makes a small deposit to establish an initial `totalLocked` state for the target token (WETH). This sets the stage for the underflow.",
+     "waypoints": [
+      {
+       "type": "state_predicate",
+       "predicate": "EthBucket.totalLocked['0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2'] == 10e18"
+      },
+      {
+       "type": "state_predicate",
+       "predicate": "ERC20('0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2').balanceOf(EthBucket.address) >= 10e18"
+      }
+     ],
+     "step": 1,
+     "params": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "10000000000000000000"
+     }
+    },
+    {
+     "action_id": 2,
+     "chain": "offchain",
+     "relay_action": "tampered",
+     "actor": "Signers",
+     "description": "The attacker, having compromised a quorum of the off-chain signers, crafts a malicious payload. The payload targets the internal `unlock` function, requesting to withdraw 20 WETH, an amount greater than the 10 WETH currently tracked by `totalLocked`.",
+     "payload": {
+      "function_signature": "unlock(address,address,uint256)",
+      "parameters": {
+       "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+       "recipient": "ATTACKER_ADDRESS",
+       "amount": "20000000000000000000"
+      }
+     },
+     "step": 2,
+     "params": {}
+    },
+    {
+     "action_id": 3,
+     "chain": "source",
+     "contract": "EthBucket",
+     "function": "executeTransaction",
+     "parameters": {
+      "payload": "calldata(unlock(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2, ATTACKER_ADDRESS, 20e18))",
+      "signatures": "[FORGED_SIGNATURES]"
+     },
+     "description": "The attacker calls the multisig execution function on the main bridge contract, passing the malicious payload and valid signatures from the compromised keys. The contract validates the signatures and calls `unlock` internally. The `msg.sender == address(this)` check passes. The `unlock` function, missing the overdraw protection, processes the withdrawal.",
+     "waypoints": [
+      {
+       "type": "state_predicate",
+       "predicate": "EthBucket.totalLocked['0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2'] > 1e77"
+      },
+      {
+       "type": "state_predicate",
+       "predicate": "ERC20('0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2').balanceOf(ATTACKER_ADDRESS) >= 20e18"
+      }
+     ],
+     "step": 3,
+     "params": {
+      "payload": "calldata(unlock(0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2, ATTACKER_ADDRESS, 20e18))",
+      "signatures": "[FORGED_SIGNATURES]"
+     }
+    }
+   ],
+   "retrieved_exploits": [
+    "thorchain_20210716",
+    "synapse_20211109"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+     "description": "A legitimate user or the attacker makes a small deposit to establish an initial `totalLocked` state for the target token (WETH). This sets the stage for the underflow."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "The attacker, having compromised a quorum of the off-chain signers, crafts a malicious payload. The payload targets the internal `unlock` function, requesting to withdraw 20 WETH, an amount greater than the 10 WETH currently tracked by `totalLocked`."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "The attacker calls the multisig execution function on the main bridge contract, passing the malicious payload and valid signatures from the compromised keys. The contract validates the signatures and calls `unlock` internally. The `msg.sender == address(this)` check passes. The `unlock` function, missing the overdraw protection, processes the withdrawal."
+    }
+   ]
+  },
+  {
+   "scenario_id": "harmony_key_compromise_mint_overflow_1",
+   "name": "Key Compromise leading to Mint Amount Overflow",
+   "description": "An attacker, having compromised the bridge's multi-sig keys, forges a message to mint a massive quantity of wrapped tokens on the destination chain. The amount is specifically crafted to cause an integer overflow in the token contract's `totalSupply` variable (assuming Solidity <0.8.0 without SafeMath). This breaks the asset conservation invariant, as the `totalSupply` wraps around to a small number while the attacker's balance becomes enormous, allowing them to drain the bridge of all locked assets.",
+   "target_invariant": "mint_increases_total_supply",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.8,
+   "retrieved_exploits": [
+    "harmony_horizon_20220624",
+    "ronin_20220329"
+   ],
+   "actions": [
+    {
+     "type": "waypoint",
+     "chain": "source",
+     "comment": "Establish initial state. Assume a small, non-zero total supply for the wrapped token. The attacker has already compromised the private keys for the bridge's multi-sig scheme, similar to the Harmony Horizon exploit.",
+     "state_predicates": [
+      {
+       "contract": "WrappedToken",
+       "variable": "totalSupply",
+       "operator": "EQUAL_TO",
+       "value": "100000000000000000000"
+      }
+     ],
+     "step": 1,
+     "params": {},
+     "description": "Step 1"
+    },
+    {
+     "type": "action",
+     "chain": "source",
+     "node_id": "WrappedToken",
+     "function": "mint",
+     "parameters": {
+      "recipient": "ATTACKER_EOA",
+      "amount": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+     },
+     "relayer": {
+      "mode": "tampered",
+      "details": "Attacker forges a mint authorization message using compromised multi-sig keys and submits it. The ATG (edge e5) does not specify the authorization check, but we assume it exists and is bypassed via key compromise."
+     },
+     "comment": "Attacker calls `mint` with a massive amount (`type(uint256).max`). When added to the existing `totalSupply`, this causes an integer overflow, wrapping the `totalSupply` value around. This assumes the token contract uses unchecked arithmetic (e.g., Solidity <0.8.0).",
+     "step": 2,
+     "params": {
+      "recipient": "ATTACKER_EOA",
+      "amount": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+     },
+     "description": "Step 2"
+    },
+    {
+     "type": "waypoint",
+     "chain": "source",
+     "comment": "Verify violation. The `totalSupply` has wrapped around and is now less than its initial value, directly violating the `mint_increases_total_supply` invariant. The attacker's balance is now `type(uint256).max`, while the contract state is corrupted.",
+     "state_predicates": [
+      {
+       "contract": "WrappedToken",
+       "variable": "totalSupply",
+       "operator": "LESS_THAN",
+       "value": "100000000000000000000"
+      },
+      {
+       "contract": "WrappedToken",
+       "variable": "balanceOf(ATTACKER_EOA)",
+       "operator": "EQUAL_TO",
+       "value": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+     ],
+     "step": 3,
+     "params": {},
+     "description": "Step 3"
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Step 1"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Step 2"
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Step 3"
+    }
+   ]
+  },
+  {
+   "scenario_id": "harmony_transfer_reentrancy_mint_01",
+   "target_invariant": "wrapped_token_transfers_conserve_supply",
+   "vulnerability_class": "reentrancy",
+   "confidence": 0.9,
+   "description": "An attacker leverages a re-entrancy vulnerability within the WrappedToken's `transfer` function, which is assumed to have an ERC777-style callback hook. By compromising a sufficient number of bridge validator keys (as in the historical Harmony exploit), the attacker can forge a valid mint authorization. During the `transfer` call to a malicious contract, the callback hook is triggered, allowing the attacker to re-enter the token contract and execute a `mint` function call with the forged authorization. This inflates the total supply mid-transfer, directly violating the invariant that `transfer` operations should not alter the total supply.",
+   "retrieved_exploits": [
+    "harmony_horizon_20220624"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "offchain",
+     "target": "Signers",
+     "type": "state_manipulation",
+     "description": "PRECONDITION: Attacker compromises the private keys of a sufficient quorum of the bridge's multi-sig signers (e.g., 2 of 4). This allows the attacker to forge valid authorization messages for privileged actions like minting.",
+     "waypoints": [
+      {
+       "name": "Keys Compromised",
+       "predicate": "attacker_can_forge_multisig_messages == true"
+      }
+     ],
+     "step": 1,
+     "params": {}
+    },
+    {
+     "action_id": 2,
+     "chain": "source",
+     "target": "WrappedToken",
+     "function": "transfer(address,uint256)",
+     "parameters": {
+      "recipient": "MALICIOUS_RECIPIENT_CONTRACT",
+      "amount": "1"
+     },
+     "tx_options": {
+      "from": "ATTACKER_EOA"
+     },
+     "description": "Attacker initiates a `transfer` to their malicious contract. This action assumes the `WrappedToken` implements a callback hook (e.g., `_beforeTokenTransfer`) that calls the recipient if it's a contract.",
+     "waypoints": [
+      {
+       "name": "Before Transfer",
+       "predicate": "WrappedToken.totalSupply() == INITIAL_SUPPLY"
+      }
+     ],
+     "step": 2,
+     "params": {
+      "recipient": "MALICIOUS_RECIPIENT_CONTRACT",
+      "amount": "1"
+     }
+    },
+    {
+     "action_id": 3,
+     "chain": "source",
+     "target": "WrappedToken",
+     "function": "mint(address,uint256)",
+     "parameters": {
+      "recipient": "ATTACKER_EOA",
+      "amount": "100000000000000000000000000"
+     },
+     "tx_options": {
+      "from": "MALICIOUS_RECIPIENT_CONTRACT"
+     },
+     "description": "RE-ENTRANT CALL: The malicious recipient's callback hook is executed. It re-enters the `WrappedToken` contract, calling the `mint` function. The call succeeds because it provides a valid authorization message forged using the compromised keys from step 1.",
+     "waypoints": [
+      {
+       "name": "After Malicious Mint",
+       "predicate": "WrappedToken.totalSupply() == INITIAL_SUPPLY + 100000000000000000000000000"
+      }
+     ],
+     "step": 3,
+     "params": {
+      "recipient": "ATTACKER_EOA",
+      "amount": "100000000000000000000000000"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "PRECONDITION: Attacker compromises the private keys of a sufficient quorum of the bridge's multi-sig signers (e.g., 2 of 4). This allows the attacker to forge valid authorization messages for privileged actions like minting."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker initiates a `transfer` to their malicious contract. This action assumes the `WrappedToken` implements a callback hook (e.g., `_beforeTokenTransfer`) that calls the recipient if it's a contract."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "RE-ENTRANT CALL: The malicious recipient's callback hook is executed. It re-enters the `WrappedToken` contract, calling the `mint` function. The call succeeds because it provides a valid authorization message forged using the compromised keys from step 1."
+    }
+   ]
+  },
+  {
+   "scenario_id": "s6_signature_forgery_harmony",
+   "target_invariant": "manager_only_unlock",
+   "vulnerability_class": "signature_forgery",
+   "confidence": 0.75,
+   "actions": [
+    {
+     "step": 1,
+     "chain": "relay",
+     "action": "tamper",
+     "params": {
+      "field": "signatures",
+      "value": "0xforged"
+     },
+     "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+    },
+    {
+     "step": 2,
+     "chain": "destination",
+     "contract": "EthBucket",
+     "function": "verifyAndExecute",
+     "params": {
+      "amount": "33333000000000000000000"
+     },
+     "description": "Submit forged signature bundle to destination"
+    }
+   ],
+   "retrieved_exploits": [
+    "harmony_horizon_20220624",
+    "fegtoken_20240220",
+    "metpassport_20220206"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "relay.pendingMessage.amount != sourceRouter.deposits(nonce).amount",
+     "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 33333000000000000000000",
+     "description": "Submit forged signature bundle to destination"
+    }
+   ]
+  },
+  {
+   "scenario_id": "harmony_horizon_duplicate_signature_01",
+   "name": "Duplicate Signature Forgery",
+   "description": "An attacker with a single compromised validator key forges a large lock event message. They then bypass the multi-signature check by submitting the single valid signature multiple times within the same transaction, exploiting a lack of uniqueness validation in the signature verification logic. This allows them to mint a massive amount of wrapped tokens without locking any corresponding assets.",
+   "target_invariant": "mint_requires_relayer_authorization",
+   "vulnerability_class": "logic_bug",
+   "confidence": 0.9,
+   "actions": [
+    {
+     "action_id": "a1",
+     "chain": "relay",
+     "action": "tamper",
+     "mode": "forge_message",
+     "params": {
+      "event_type": "Lock",
+      "source_tx_hash": "0xdeadbeef00000000000000000000000000000000000000000000000000000000",
+      "recipient": "attacker_address",
+      "amount": "50000000000000000000000",
+      "token": "WETH_address"
+     },
+     "description": "Attacker forges a message payload for a fictitious lock event of 50,000 WETH. This event never occurred on the source chain.",
+     "step": 1
+    },
+    {
+     "action_id": "a2",
+     "chain": "relay",
+     "action": "tamper",
+     "mode": "duplicate_signatures",
+     "dependencies": [
+      "a1"
+     ],
+     "params": {
+      "message_ref": "a1",
+      "compromised_keys": 1,
+      "required_quorum": 2
+     },
+     "description": "Attacker signs the forged message hash with a single compromised validator key. They then construct a `signatures` array containing this one valid signature repeated twice, to meet the quorum of 2.",
+     "step": 2
+    },
+    {
+     "action_id": "a3",
+     "chain": "source",
+     "contract": "HorizonEthManager",
+     "function": "executeSignatures(bytes message, bytes[] signatures)",
+     "dependencies": [
+      "a2"
+     ],
+     "params": {
+      "message": "ref(a1.payload)",
+      "signatures": "ref(a2.signatures_array)"
+     },
+     "description": "Attacker calls the message execution function on the bridge contract. The `verifySignatures` logic fails to check for uniqueness, accepts the two identical signatures as a valid quorum, and proceeds to mint 50,000 wrapped ETH to the attacker by calling the mint function on the WrappedToken contract.",
+     "step": 3
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "relay.pendingMessage.amount != sourceRouter.deposits(nonce).amount",
+     "description": "Attacker forges a message payload for a fictitious lock event of 50,000 WETH. This event never occurred on the source chain."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "relay.pendingMessage.amount != sourceRouter.deposits(nonce).amount",
+     "description": "Attacker signs the forged message hash with a single compromised validator key. They then construct a `signatures` array containing this one valid signature repeated twice, to meet the quorum of 2."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker calls the message execution function on the bridge contract. The `verifySignatures` logic fails to check for uniqueness, accepts the two identical signatures as a valid quorum, and proceeds to mint 50,000 wrapped ETH to the attacker by calling the mint function on the WrappedToken contract."
+    }
+   ],
+   "retrieved_exploits": [
+    "qbridge_20220128",
+    "multichain_20230215"
+   ]
+  },
+  {
+   "scenario_id": "s8_signature_forgery_harmony",
+   "target_invariant": "unlock_requires_relayer_authorization",
+   "vulnerability_class": "signature_forgery",
+   "confidence": 0.75,
+   "actions": [
+    {
+     "step": 1,
+     "chain": "relay",
+     "action": "tamper",
+     "params": {
+      "field": "signatures",
+      "value": "0xforged"
+     },
+     "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+    },
+    {
+     "step": 2,
+     "chain": "destination",
+     "contract": "EthBucket",
+     "function": "verifyAndExecute",
+     "params": {
+      "amount": "1000000000000000000"
+     },
+     "description": "Submit forged signature bundle to destination"
+    }
+   ],
+   "retrieved_exploits": [
+    "qbridge_20220128",
+    "pnetwork_20210920",
+    "meterpassport_20220206"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "relay.pendingMessage.amount != sourceRouter.deposits(nonce).amount",
+     "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "Submit forged signature bundle to destination"
+    }
+   ]
+  },
+  {
+   "scenario_id": "harmony_unprotected_unlock_via_upgrade",
+   "target_invariant": "refund_unlock_is_internal_call",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.8,
+   "description": "An attacker compromises the multi-sig keys that control the bridge's administrative functions. They use this power to upgrade the main vault contract ('EthBucket') to a malicious implementation where the 'unlock' function's access control is removed. This allows the attacker to call 'unlock' directly from their EOA, bypassing the intended check that only allows internal calls and draining the contract's funds. This attack pattern combines off-chain key compromise with on-chain contract manipulation, mirroring the operational phase of the historical Harmony Horizon exploit.",
+   "retrieved_exploits": [
+    "harmony_horizon_20220624",
+    "anyswap_20210710"
+   ],
+   "actions": [
+    {
+     "chain": "source",
+     "action": "call",
+     "target": "EthBucket",
+     "function": "lock(address,uint256)",
+     "parameters": {
+      "token": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "amount": "1000000000000000000000"
+     },
+     "description": "A legitimate user locks 1000 WETH in the bridge's source chain vault, creating a target for the attacker.",
+     "waypoint": {
+      "predicate": "ERC20('0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2').balanceOf(EthBucket) >= 1000e18",
+      "description": "The EthBucket contract now holds at least 1000 WETH."
+     },
+     "step": 1,
+     "params": {
+      "token": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "amount": "1000000000000000000000"
+     }
+    },
+    {
+     "chain": "source",
+     "action": "deploy",
+     "target": "User",
+     "function": "constructor()",
+     "parameters": {
+      "bytecode": "<bytecode_for_malicious_EthBucket_implementation>"
+     },
+     "description": "Attacker deploys a modified EthBucket contract implementation where the 'unlock' function is made public, removing the 'require(msg.sender == address(this))' check.",
+     "waypoint": {
+      "predicate": "MaliciousBucketImpl.code.length > 0",
+      "description": "The malicious contract implementation is now on-chain at a new address."
+     },
+     "step": 2,
+     "params": {
+      "bytecode": "<bytecode_for_malicious_EthBucket_implementation>"
+     }
+    },
+    {
+     "chain": "source",
+     "action": "call",
+     "target": "Manager",
+     "function": "upgradeTo(address)",
+     "parameters": {
+      "newImplementation": "address(MaliciousBucketImpl)"
+     },
+     "description": "Attacker, having compromised the private keys of the 'Signers', forges a multi-sig transaction. This transaction calls the 'Manager' contract (which acts as the proxy admin) to upgrade the 'EthBucket' proxy to the malicious implementation.",
+     "notes": "This step abstracts the off-chain key compromise. The call to 'Manager' is assumed to be authorized by the compromised multi-sig, which has upgrade privileges over the EthBucket proxy.",
+     "waypoint": {
+      "predicate": "Proxy(EthBucket).implementation() == address(MaliciousBucketImpl)",
+      "description": "The EthBucket proxy now points to the malicious implementation, making the unprotected 'unlock' function live."
+     },
+     "step": 3,
+     "params": {
+      "newImplementation": "address(MaliciousBucketImpl)"
+     }
+    },
+    {
+     "chain": "source",
+     "action": "call",
+     "target": "EthBucket",
+     "function": "unlock(address,address,uint256)",
+     "parameters": {
+      "token": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "recipient": "ATTACKER_ADDRESS",
+      "amount": "1000000000000000000000"
+     },
+     "description": "Attacker directly calls the now-public 'unlock' function on the upgraded bridge contract. The call succeeds because the 'msg.sender == address(this)' check is absent, violating the invariant. The locked funds are transferred to the attacker's address.",
+     "waypoint": {
+      "predicate": "ERC20('0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2').balanceOf(EthBucket) == 0",
+      "description": "The attacker has successfully drained the 1000 WETH from the bridge vault."
+     },
+     "step": 4,
+     "params": {
+      "token": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "recipient": "ATTACKER_ADDRESS",
+      "amount": "1000000000000000000000"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "A legitimate user locks 1000 WETH in the bridge's source chain vault, creating a target for the attacker."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker deploys a modified EthBucket contract implementation where the 'unlock' function is made public, removing the 'require(msg.sender == address(this))' check."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker, having compromised the private keys of the 'Signers', forges a multi-sig transaction. This transaction calls the 'Manager' contract (which acts as the proxy admin) to upgrade the 'EthBucket' proxy to the malicious implementation."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Attacker directly calls the now-public 'unlock' function on the upgraded bridge contract. The call succeeds because the 'msg.sender == address(this)' check is absent, violating the invariant. The locked funds are transferred to the attacker's address."
+    }
+   ]
+  },
+  {
+   "scenario_id": "s10_signature_forgery_harmony",
+   "target_invariant": "manager_only_deposit",
+   "vulnerability_class": "signature_forgery",
+   "confidence": 0.75,
+   "actions": [
+    {
+     "step": 1,
+     "chain": "relay",
+     "action": "tamper",
+     "params": {
+      "field": "signatures",
+      "value": "0xforged"
+     },
+     "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+    },
+    {
+     "step": 2,
+     "chain": "destination",
+     "contract": "EthBucket",
+     "function": "verifyAndExecute",
+     "params": {
+      "amount": "26666000000000000000000"
+     },
+     "description": "Submit forged signature bundle to destination"
+    }
+   ],
+   "retrieved_exploits": [
+    "qubit_20220127",
+    "harmony_horizon_20220624",
+    "lifinance_20220320"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "relay.pendingMessage.amount != sourceRouter.deposits(nonce).amount",
+     "description": "Inject forged guardian/validator signatures (Wormhole-style)"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 26666000000000000000000",
+     "description": "Submit forged signature bundle to destination"
+    }
+   ]
+  },
+  {
+   "scenario_id": "harmony_lock_hijack_01",
+   "target_invariant": "any_user_can_initiate_lock",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.8,
+   "description": "An attacker compromises the keys for the bridge's multisig-controlled Manager contract. They use this privilege to upgrade the EthBucket contract to a malicious version that imposes a new, attacker-controlled authorization check on the previously public 'lock' function. This directly violates the invariant that any user can initiate a lock, effectively giving the attacker control over deposits and enabling a DoS or ransom attack.",
+   "actions": [
+    {
+     "action_type": "contract_deployment",
+     "chain": "source",
+     "contract": "MaliciousEthBucket",
+     "caller": "Attacker",
+     "parameters": {},
+     "description": "Attacker deploys a malicious EthBucket implementation. Its `lock` function is modified to include `require(msg.sender == attacker_address, \"ACCESS_DENIED\")`.",
+     "waypoint": {
+      "predicate": "MaliciousEthBucket.is_deployed == true"
+     },
+     "step": 1,
+     "params": {},
+     "from": "Attacker"
+    },
+    {
+     "action_type": "contract_call",
+     "chain": "source",
+     "contract": "Manager",
+     "function": "upgradeTo",
+     "caller": "Manager",
+     "parameters": {
+      "newImplementation": "MaliciousEthBucket.address"
+     },
+     "description": "Attacker, having compromised the `Signers`' keys, uses the `Manager` contract (assumed to be the proxy admin for `EthBucket`) to upgrade the `EthBucket` proxy contract to the malicious implementation.",
+     "waypoint": {
+      "predicate": "EthBucket.implementation_address == MaliciousEthBucket.address"
+     },
+     "step": 2,
+     "params": {
+      "newImplementation": "MaliciousEthBucket.address"
+     },
+     "from": "Manager"
+    },
+    {
+     "action_type": "contract_call",
+     "chain": "source",
+     "contract": "EthBucket",
+     "function": "lock",
+     "caller": "User",
+     "parameters": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "100000000000000000000"
+     },
+     "description": "A legitimate `User` attempts to lock 100 WETH. The call is delegated to the malicious implementation via the `EthBucket` proxy and reverts due to the newly added authorization check.",
+     "waypoint": {
+      "predicate": "transaction.reverted_with('ACCESS_DENIED')"
+     },
+     "step": 3,
+     "params": {
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "100000000000000000000"
+     },
+     "from": "User"
+    }
+   ],
+   "retrieved_exploits": [
+    "qanxbridge_20220518"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker deploys a malicious EthBucket implementation. Its `lock` function is modified to include `require(msg.sender == attacker_address, \"ACCESS_DENIED\")`."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker, having compromised the `Signers`' keys, uses the `Manager` contract (assumed to be the proxy admin for `EthBucket`) to upgrade the `EthBucket` proxy contract to the malicious implementation."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+     "description": "A legitimate `User` attempts to lock 100 WETH. The call is delegated to the malicious implementation via the `EthBucket` proxy and reverts due to the newly added authorization check."
+    }
+   ]
+  },
+  {
+   "scenario_id": "s12_replay_attack_harmony",
+   "target_invariant": "mint_message_consumed_once",
+   "vulnerability_class": "replay_attack",
+   "confidence": 0.75,
+   "actions": [
+    {
+     "step": 1,
+     "chain": "source",
+     "contract": "EthBucket",
+     "function": "dispatch",
+     "params": {
+      "amount": "1000000000000000000",
+      "nonce": "1"
+     },
+     "description": "Legitimate deposit on source chain"
+    },
+    {
+     "step": 2,
+     "chain": "relay",
+     "action": "faithful",
+     "params": {},
+     "description": "Relay message to destination"
+    },
+    {
+     "step": 3,
+     "chain": "destination",
+     "contract": "EthBucket",
+     "function": "proveAndProcess",
+     "params": {},
+     "description": "First process on destination (legitimate)"
+    },
+    {
+     "step": 4,
+     "chain": "relay",
+     "action": "replay",
+     "params": {
+      "replay_index": "0"
+     },
+     "description": "Replay same relay message"
+    },
+    {
+     "step": 5,
+     "chain": "destination",
+     "contract": "EthBucket",
+     "function": "proveAndProcess",
+     "params": {},
+     "description": "Process replayed message (double mint)"
+    }
+   ],
+   "retrieved_exploits": [
+    "qbridge_20220128",
+    "multichain_20230215",
+    "meterpassport_20220206"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+     "description": "Legitimate deposit on source chain"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "relay.message_count > 0",
+     "description": "Relay message to destination"
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "replica.processedMessages(messageHash) == true",
+     "description": "First process on destination (legitimate)"
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "relay.message_count > sourceRouter.deposits_count",
+     "description": "Replay same relay message"
+    },
+    {
+     "waypoint_id": "w5",
+     "after_step": 5,
+     "predicate": "replica.processedMessages(messageHash) == true",
+     "description": "Process replayed message (double mint)"
+    }
+   ]
+  },
+  {
+   "scenario_id": "harmony_reentrancy_nonce_replay_01",
+   "target_invariant": "unlock_message_consumed_once",
+   "vulnerability_class": "reentrancy",
+   "confidence": 0.8,
+   "description": "A re-entrancy vulnerability in the Manager contract allows an attacker to bypass the nonce-usage check. By setting a malicious contract as the recipient of an unlock, the attacker's contract can re-enter the unlock function after the initial checks have passed but before the nonce is marked as used. This allows the attacker to process the same unlock message twice, withdrawing double the authorized amount from the EthBucket vault before the state is updated to prevent replay.",
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "source",
+     "actor": "User",
+     "target": "Manager",
+     "function": "unlock(address token, address recipient, uint256 amount, uint256 nonce, bytes signatures)",
+     "params": {
+      "token": "WETH_ADDRESS",
+      "recipient": "ATTACKER_CONTRACT_ADDRESS",
+      "amount": "100000000000000000000",
+      "nonce": "0x1b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a",
+      "signatures": "VALID_SIGNATURES_FOR_UNLOCK"
+     },
+     "description": "Attacker, from their EOA, initiates the unlock process by calling the Manager contract. The parameters correspond to a legitimate burn event on the destination chain, but the recipient is a malicious contract controlled by the attacker.",
+     "waypoint_before": {
+      "type": "state",
+      "params": {
+       "predicate": "Manager.usedNonces[0x1b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a] == false"
+      }
+     },
+     "waypoint_after": {
+      "type": "state",
+      "params": {
+       "predicate": "Manager.usedNonces[0x1b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a] == true"
+      }
+     },
+     "step": 1
+    },
+    {
+     "action_id": 2,
+     "chain": "source",
+     "actor": "Manager",
+     "target": "EthBucket",
+     "function": "release(address token, address recipient, uint256 amount)",
+     "params": {
+      "token": "WETH_ADDRESS",
+      "recipient": "ATTACKER_CONTRACT_ADDRESS",
+      "amount": "100000000000000000000"
+     },
+     "description": "(Internal) The Manager contract, having passed the initial checks, calls EthBucket.release to transfer funds. This call to the attacker's contract triggers the re-entrancy.",
+     "step": 2
+    },
+    {
+     "action_id": 3,
+     "chain": "source",
+     "actor": "ATTACKER_CONTRACT_ADDRESS",
+     "target": "Manager",
+     "function": "unlock(address token, address recipient, uint256 amount, uint256 nonce, bytes signatures)",
+     "params": {
+      "token": "WETH_ADDRESS",
+      "recipient": "ATTACKER_CONTRACT_ADDRESS",
+      "amount": "100000000000000000000",
+      "nonce": "0x1b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a",
+      "signatures": "VALID_SIGNATURES_FOR_UNLOCK"
+     },
+     "description": "(Re-entrant) The attacker's contract's fallback/receive function is triggered, which immediately calls back into the Manager's unlock function with the exact same parameters.",
+     "waypoint_before": {
+      "type": "state",
+      "params": {
+       "predicate": "Manager.usedNonces[0x1b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a8b8a7b8a] == false"
+      }
+     },
+     "step": 3
+    },
+    {
+     "action_id": 4,
+     "chain": "source",
+     "actor": "Manager",
+     "target": "EthBucket",
+     "function": "release(address token, address recipient, uint256 amount)",
+     "params": {
+      "token": "WETH_ADDRESS",
+      "recipient": "ATTACKER_CONTRACT_ADDRESS",
+      "amount": "100000000000000000000"
+     },
+     "description": "(Internal, 2nd time) The re-entrant call succeeds because the nonce is not yet marked as used. The Manager again calls EthBucket.release, transferring a second 100 WETH.",
+     "waypoint_after": {
+      "type": "balance",
+      "params": {
+       "token": "WETH_ADDRESS",
+       "account": "ATTACKER_CONTRACT_ADDRESS",
+       "expected": "200000000000000000000"
+      }
+     },
+     "step": 4
+    }
+   ],
+   "retrieved_exploits": [
+    "harmony_horizon_20220624"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker, from their EOA, initiates the unlock process by calling the Manager contract. The parameters correspond to a legitimate burn event on the destination chain, but the recipient is a malicious contract controlled by the attacker."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "(Internal) The Manager contract, having passed the initial checks, calls EthBucket.release to transfer funds. This call to the attacker's contract triggers the re-entrancy."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "(Re-entrant) The attacker's contract's fallback/receive function is triggered, which immediately calls back into the Manager's unlock function with the exact same parameters."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "(Internal, 2nd time) The re-entrant call succeeds because the nonce is not yet marked as used. The Manager again calls EthBucket.release, transferring a second 100 WETH."
+    }
+   ]
+  },
+  {
+   "scenario_id": "s14_replay_attack_harmony",
+   "target_invariant": "refund_request_consumed_once",
+   "vulnerability_class": "replay_attack",
+   "confidence": 0.75,
+   "actions": [
+    {
+     "step": 1,
+     "chain": "source",
+     "contract": "EthBucket",
+     "function": "dispatch",
+     "params": {
+      "amount": "33333000000000000000000",
+      "nonce": "1"
+     },
+     "description": "Legitimate deposit on source chain"
+    },
+    {
+     "step": 2,
+     "chain": "relay",
+     "action": "faithful",
+     "params": {},
+     "description": "Relay message to destination"
+    },
+    {
+     "step": 3,
+     "chain": "destination",
+     "contract": "EthBucket",
+     "function": "proveAndProcess",
+     "params": {},
+     "description": "First process on destination (legitimate)"
+    },
+    {
+     "step": 4,
+     "chain": "relay",
+     "action": "replay",
+     "params": {
+      "replay_index": "0"
+     },
+     "description": "Replay same relay message"
+    },
+    {
+     "step": 5,
+     "chain": "destination",
+     "contract": "EthBucket",
+     "function": "proveAndProcess",
+     "params": {},
+     "description": "Process replayed message (double mint)"
+    }
+   ],
+   "retrieved_exploits": [
+    "qbridge_20220128",
+    "harmony_horizon_20220624",
+    "meterpassport_20220206"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 33333000000000000000000",
+     "description": "Legitimate deposit on source chain"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "relay.message_count > 0",
+     "description": "Relay message to destination"
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "replica.processedMessages(messageHash) == true",
+     "description": "First process on destination (legitimate)"
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "relay.message_count > sourceRouter.deposits_count",
+     "description": "Replay same relay message"
+    },
+    {
+     "waypoint_id": "w5",
+     "after_step": 5,
+     "predicate": "replica.processedMessages(messageHash) == true",
+     "description": "Process replayed message (double mint)"
+    }
+   ]
+  },
+  {
+   "scenario_id": "key_compromise_unlock_bypass_01",
+   "target_invariant": "lock_event_is_unique",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.9,
+   "description": "An attacker compromises a quorum of the off-chain signers' private keys. This allows them to forge a valid multisignature for a malicious withdrawal message without any corresponding lock or burn event having occurred. By submitting this validly signed but fraudulent message to the source chain's Manager contract, they can drain the locked assets from the EthBucket vault. This attack bypasses the entire lock-mint-burn-unlock cycle, making the uniqueness of lock events irrelevant as the authorization layer itself is subverted.",
+   "retrieved_exploits": [
+    "harmony_horizon_20220624",
+    "ronin_20220323"
+   ],
+   "actions": [
+    {
+     "action_id": 1,
+     "chain": "offchain",
+     "contract_or_relay_action": "Signers",
+     "function": "compromise_keys",
+     "parameters": {
+      "keys_to_compromise": 2,
+      "total_keys": 4,
+      "attacker_controlled": [
+       "signer_1_privkey",
+       "signer_2_privkey"
+      ]
+     },
+     "description": "Attacker gains control of the private keys for 2 of the 4 bridge signers through social engineering, hacking, or an insider threat. This provides them with the necessary quorum to approve malicious transactions.",
+     "waypoints": [
+      {
+       "predicate": "ERC20('WETH_ADDRESS').balanceOf('EthBucket.address') > 100000e18",
+       "description": "The EthBucket vault holds a significant amount of WETH prior to the attack."
+      }
+     ],
+     "step": 1,
+     "params": {
+      "keys_to_compromise": 2,
+      "total_keys": 4,
+      "attacker_controlled": [
+       "signer_1_privkey",
+       "signer_2_privkey"
+      ]
+     }
+    },
+    {
+     "action_id": 2,
+     "chain": "source",
+     "contract_or_relay_action": "Manager",
+     "function": "unlock(bytes32 receiptId, address token, uint256 amount, address recipient, bytes signatures)",
+     "parameters": {
+      "receiptId": "0xdeadbeef00000000000000000000000000000000000000000000000000000000",
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "100000000000000000000000",
+      "recipient": "0xATTACKER_ADDRESS",
+      "signatures": "/* SIGNATURES_FROM_COMPROMISED_KEYS */"
+     },
+     "description": "Attacker constructs a fraudulent withdrawal message and signs it using the compromised keys. They call the Manager contract, which validates the 2/4 signature quorum and executes the withdrawal by calling EthBucket.unlock, transferring 100,000 WETH to the attacker.",
+     "waypoints": [
+      {
+       "predicate": "ERC20('0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2').balanceOf('0xATTACKER_ADDRESS') >= 100000e18",
+       "description": "Attacker's address balance of WETH is credited with the stolen funds."
+      },
+      {
+       "predicate": "ERC20('0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2').balanceOf('EthBucket.address') == 0",
+       "description": "The EthBucket vault is completely drained of WETH."
+      }
+     ],
+     "step": 2,
+     "params": {
+      "receiptId": "0xdeadbeef00000000000000000000000000000000000000000000000000000000",
+      "token": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+      "amount": "100000000000000000000000",
+      "recipient": "0xATTACKER_ADDRESS",
+      "signatures": "/* SIGNATURES_FROM_COMPROMISED_KEYS */"
+     }
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Attacker gains control of the private keys for 2 of the 4 bridge signers through social engineering, hacking, or an insider threat. This provides them with the necessary quorum to approve malicious transactions."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Attacker constructs a fraudulent withdrawal message and signs it using the compromised keys. They call the Manager contract, which validates the 2/4 signature quorum and executes the withdrawal by calling EthBucket.unlock, transferring 100,000 WETH to the attacker."
+    }
+   ]
+  },
+  {
+   "scenario_id": "harmony_key_compromise_refund_bypass_01",
+   "target_invariant": "refund_only_after_timeout",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.9,
+   "description": "An attacker with compromised multisig keys bypasses the refund timeout mechanism. They initiate a legitimate cross-chain transfer, receive the minted assets on the destination chain, and then use the compromised keys to forge a message that immediately refunds their original assets on the source chain, effectively doubling their funds.",
+   "actions": [
+    {
+     "chain": "source",
+     "contract": "EthBucket",
+     "function": "lock",
+     "parameters": {
+      "token": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "amount": "100000000000000000000"
+     },
+     "description": "Attacker locks 100 WETH in the source chain vault to initiate a cross-chain transfer.",
+     "waypoint": "EthBucket.totalLocked(WETH) >= 100e18",
+     "step": 1,
+     "params": {
+      "token": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "amount": "100000000000000000000"
+     }
+    },
+    {
+     "chain": "destination",
+     "relay_manipulation": "faithful",
+     "contract": "WrappedToken",
+     "function": "mint",
+     "parameters": {
+      "recipient": "attacker_address",
+      "amount": "100000000000000000000"
+     },
+     "description": "A legitimate relayer observes the lock event and mints 100 wrapped WETH on the destination chain, which are credited to the attacker.",
+     "waypoint": "WrappedToken.balanceOf(attacker_address) == 100e18",
+     "step": 2,
+     "params": {
+      "recipient": "attacker_address",
+      "amount": "100000000000000000000"
+     }
+    },
+    {
+     "chain": "offchain",
+     "contract": "Signers",
+     "function": "sign_message",
+     "parameters": {
+      "message_payload": {
+       "tx_hash": "0x... (hash of the initial lock tx)",
+       "action": "force_unlock"
+      },
+      "compromised_keys": [
+       "priv_key_A",
+       "priv_key_B"
+      ]
+     },
+     "description": "Attacker uses 2 of N compromised multisig keys to forge a valid signature for a malicious unlock/refund message, bypassing the standard burn-proof or timeout requirement.",
+     "waypoint": "multisig_validator.isValid(forged_signatures) == true",
+     "step": 3,
+     "params": {
+      "message_payload": {
+       "tx_hash": "0x... (hash of the initial lock tx)",
+       "action": "force_unlock"
+      },
+      "compromised_keys": [
+       "priv_key_A",
+       "priv_key_B"
+      ]
+     }
+    },
+    {
+     "chain": "source",
+     "relay_manipulation": "tampered",
+     "contract": "HorizonEthManager",
+     "function": "unlock",
+     "parameters": {
+      "token": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "recipient": "attacker_address",
+      "amount": "100000000000000000000",
+      "signatures": "forged_signatures"
+     },
+     "description": "Attacker submits the forged message to the source chain manager, which validates the signatures and executes an immediate refund of the 100 WETH before the timeout has expired.",
+     "waypoint": "EthBucket.totalLocked(WETH) < 100e18",
+     "step": 4,
+     "params": {
+      "token": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "recipient": "attacker_address",
+      "amount": "100000000000000000000",
+      "signatures": "forged_signatures"
+     }
+    }
+   ],
+   "retrieved_exploits": [
+    "harmony_horizon_20220624"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "sourceRouter.totalLocked() >= 1000000000000000000",
+     "description": "Attacker locks 100 WETH in the source chain vault to initiate a cross-chain transfer."
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "destRouter.totalMinted() >= 1000000000000000000",
+     "description": "A legitimate relayer observes the lock event and mints 100 wrapped WETH on the destination chain, which are credited to the attacker."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Attacker uses 2 of N compromised multisig keys to forge a valid signature for a malicious unlock/refund message, bypassing the standard burn-proof or timeout requirement."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "destRouter.totalMinted() > 0 && sourceRouter.refunded > 0",
+     "description": "Attacker submits the forged message to the source chain manager, which validates the signatures and executes an immediate refund of the 100 WETH before the timeout has expired."
+    }
+   ]
+  },
+  {
+   "scenario_id": "harmony_key_compromise_refund_after_mint",
+   "target_invariant": "no_refund_after_mint_confirmed",
+   "vulnerability_class": "key_compromise",
+   "confidence": 0.9,
+   "description": "An attacker with compromised multi-signature keys can bypass the check that prevents refunds after a mint has been confirmed. After a legitimate lock-and-mint operation, the attacker uses the stolen keys to forge a message that directly calls the `unlock` function on the source chain vault, effectively receiving a refund for assets that have already been bridged. This results in a double-spend, creating unbacked wrapped assets on the destination chain.",
+   "retrieved_exploits": [
+    "harmony_horizon_20220624"
+   ],
+   "actions": [
+    {
+     "step": 1,
+     "action_type": "call",
+     "details": {
+      "chain": "source",
+      "contract": "EthBucket",
+      "function": "lock(address,uint256)",
+      "parameters": {
+       "token": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+       "amount": "100000000000000000000"
+      },
+      "caller": "User",
+      "description": "Attacker initiates a legitimate cross-chain transfer by locking 100 WETH in the source chain vault."
+     },
+     "chain": "destination",
+     "params": {},
+     "description": "Step 1"
+    },
+    {
+     "step": 2,
+     "action_type": "waypoint",
+     "predicate": {
+      "expression": "EthBucket.totalLocked(0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2) >= 100e18",
+      "description": "The vault's total locked amount for WETH has increased by 100."
+     },
+     "chain": "destination",
+     "params": {},
+     "description": "Step 2"
+    },
+    {
+     "step": 3,
+     "action_type": "call",
+     "details": {
+      "chain": "destination",
+      "contract": "WrappedToken",
+      "function": "mint(address,uint256)",
+      "parameters": {
+       "recipient": "User",
+       "amount": "100000000000000000000"
+      },
+      "caller": "Minter",
+      "relay_manipulation": "faithful",
+      "description": "Legitimate relayers observe the lock event, validate it, and submit a signed message to mint 100 wrapped WETH for the attacker on the destination chain."
+     },
+     "chain": "destination",
+     "params": {},
+     "description": "Step 3"
+    },
+    {
+     "step": 4,
+     "action_type": "waypoint",
+     "predicate": {
+      "expression": "Manager.isMinted(lock_nonce_from_step_1) == true",
+      "description": "The bridge's manager contract records that the mint corresponding to the initial lock has been successfully completed."
+     },
+     "chain": "destination",
+     "params": {},
+     "description": "Step 4"
+    },
+    {
+     "step": 5,
+     "action_type": "call",
+     "details": {
+      "chain": "source",
+      "contract": "HorizonEthManager",
+      "function": "execute(address,uint256,bytes,bytes)",
+      "parameters": {
+       "destination": "EthBucket",
+       "value": "0",
+       "data": "calldata for EthBucket.unlock(0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2, User, 100000000000000000000)",
+       "signatures": "[compromised_sig_1, compromised_sig_2]"
+      },
+      "caller": "Signers",
+      "relay_manipulation": "tampered",
+      "description": "Attacker, acting as a signer with compromised keys, crafts and executes a transaction via the multi-sig manager to call `unlock` on the vault. This privileged call path bypasses the `isMinted` check."
+     },
+     "chain": "destination",
+     "params": {},
+     "description": "Step 5"
+    },
+    {
+     "step": 6,
+     "action_type": "waypoint",
+     "predicate": {
+      "expression": "ERC20(0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2).balanceOf(User) > initial_balance && WrappedToken.totalSupply() > initial_supply",
+      "description": "Invariant violated: The attacker has received their original 100 WETH back, while the 100 wrapped WETH still exists on the destination chain, creating unbacked assets."
+     },
+     "chain": "destination",
+     "params": {},
+     "description": "Step 6"
+    }
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Step 1"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Step 2"
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "Step 3"
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Step 4"
+    },
+    {
+     "waypoint_id": "w5",
+     "after_step": 5,
+     "predicate": "step_5_executed",
+     "description": "Step 5"
+    },
+    {
+     "waypoint_id": "w6",
+     "after_step": 6,
+     "predicate": "step_6_executed",
+     "description": "Step 6"
+    }
+   ]
+  },
+  {
+   "scenario_id": "harmony_timeout_race_01",
+   "target_invariant": "relayer_action_window",
+   "vulnerability_class": "race_condition",
+   "confidence": 0.8,
+   "description": "An attacker exploits the time window between a lock timing out on the source chain and the minting transaction being submitted on the destination chain. By claiming a refund for the timed-out lock on the source chain and then immediately using the now-stale but still valid relayer signature to mint tokens on the destination chain, the attacker can double-spend the locked assets. This violates the timeliness invariant, as the mint submission occurs after the lock has expired.",
+   "actions": [
+    {
+     "action_id": 1,
+     "action_type": "call",
+     "chain": "source",
+     "target": "EthBucket",
+     "function": "lock(address,uint256)",
+     "parameters": {
+      "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "amount": "1000000000000"
+     },
+     "value": "0",
+     "caller": "User",
+     "waypoint": {
+      "description": "A new lock is created on the source chain, starting the timeout clock.",
+      "predicate": "EthBucket.locks[lock_nonce].status == LOCKED && EthBucket.locks[lock_nonce].amount == 1000000000000"
+     },
+     "step": 1,
+     "params": {
+      "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      "amount": "1000000000000"
+     },
+     "description": "Step 1",
+     "from": "User"
+    },
+    {
+     "action_id": 2,
+     "action_type": "relay",
+     "chain": "offchain",
+     "target": "Signers",
+     "mode": "faithful",
+     "data": {
+      "event": "Locked",
+      "lock_nonce": "lock_nonce_from_step_1",
+      "recipient": "User",
+      "amount": "1000000000000"
+     },
+     "description": "Relayers observe the lock event, validate it, and correctly sign a message authorizing the corresponding mint on the destination chain. The attacker intercepts or receives this valid signed message.",
+     "waypoint": {
+      "description": "A valid, signed message authorizing the mint exists off-chain.",
+      "predicate": "offchain_storage.signed_mint_messages[lock_nonce] != null"
+     },
+     "step": 2,
+     "params": {}
+    },
+    {
+     "action_id": 3,
+     "action_type": "call",
+     "chain": "source",
+     "target": "EthBucket",
+     "function": "unlock(bytes32)",
+     "parameters": {
+      "lockNonce": "lock_nonce_from_step_1"
+     },
+     "value": "0",
+     "caller": "User",
+     "description": "The attacker waits for the timeout period to elapse (e.g., TIMEOUT + 1 block) and then calls the unlock function to claim a refund for the expired lock.",
+     "waypoint": {
+      "description": "The lock is marked as refunded and the original assets are returned to the user on the source chain.",
+      "predicate": "source.block.timestamp > EthBucket.locks[lock_nonce].timestamp + TIMEOUT && EthBucket.locks[lock_nonce].status == REFUNDED && ERC20(0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48).balanceOf(User) == initial_balance"
+     },
+     "step": 3,
+     "params": {
+      "lockNonce": "lock_nonce_from_step_1"
+     },
+     "from": "User"
+    },
+    {
+     "action_id": 4,
+     "action_type": "call",
+     "chain": "destination",
+     "target": "WrappedToken",
+     "function": "mint(address,uint256,bytes32,bytes)",
+     "parameters": {
+      "recipient": "User",
+      "amount": "1000000000000",
+      "sourceTxHash": "tx_hash_from_step_1",
+      "signatures": "signatures_from_step_2"
+     },
+     "value": "0",
+     "caller": "User",
+     "description": "Immediately after the refund, the attacker submits the now-stale but still valid signed message to the destination chain. The mint function fails to check for the timeout or the refund status on the source chain, and mints the wrapped tokens.",
+     "waypoint": {
+      "description": "The invariant is violated: the mint submission timestamp is after the lock's expiration. The attacker now holds both the original assets and the newly minted wrapped assets.",
+      "predicate": "destination.block.timestamp > EthBucket.locks[lock_nonce].timestamp + TIMEOUT && WrappedToken.balanceOf(User) == 1000000000000"
+     },
+     "step": 4,
+     "params": {
+      "recipient": "User",
+      "amount": "1000000000000",
+      "sourceTxHash": "tx_hash_from_step_1",
+      "signatures": "signatures_from_step_2"
+     },
+     "from": "User"
+    }
+   ],
+   "retrieved_exploits": [
+    "harmony_horizon_20220624",
+    "meterio_20220205"
+   ],
+   "waypoints": [
+    {
+     "waypoint_id": "w1",
+     "after_step": 1,
+     "predicate": "step_1_executed",
+     "description": "Step 1"
+    },
+    {
+     "waypoint_id": "w2",
+     "after_step": 2,
+     "predicate": "step_2_executed",
+     "description": "Relayers observe the lock event, validate it, and correctly sign a message authorizing the corresponding mint on the destination chain. The attacker intercepts or receives this valid signed message."
+    },
+    {
+     "waypoint_id": "w3",
+     "after_step": 3,
+     "predicate": "step_3_executed",
+     "description": "The attacker waits for the timeout period to elapse (e.g., TIMEOUT + 1 block) and then calls the unlock function to claim a refund for the expired lock."
+    },
+    {
+     "waypoint_id": "w4",
+     "after_step": 4,
+     "predicate": "step_4_executed",
+     "description": "Immediately after the refund, the attacker submits the now-stale but still valid signed message to the destination chain. The mint function fails to check for the timeout or the refund status on the source chain, and mints the wrapped tokens."
+    }
+   ]
+  }
+ ]
 }
